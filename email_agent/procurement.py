@@ -689,45 +689,48 @@ class ProcurementStore:
 
     def detail(self, application_id: int, department: str) -> dict:
         with closing(self.connect()) as db:
-            row = db.execute(
-                "SELECT * FROM applications WHERE id=? AND department=?",
-                (application_id, department),
-            ).fetchone()
-            if row is None:
-                raise LookupError("未找到本部门申请")
-            earlier = db.execute(
-                """SELECT materials, review FROM revisions WHERE application_id=?
-                ORDER BY (version IN (SELECT version FROM review_jobs
-                    WHERE application_id=? AND state='completed')) DESC, version DESC LIMIT 1""",
-                (application_id, application_id),
-            ).fetchone()
-            history = db.execute(
-                """SELECT id,category,materials,review,decision FROM applications
-                WHERE department=? AND category=? AND decision IS NOT NULL AND id!=? ORDER BY id DESC LIMIT 10""",
-                (department, row["category"], application_id),
-            ).fetchall()
-            versions = [
-                dict(r)
-                for r in db.execute(
-                    "SELECT version,materials,review FROM revisions WHERE application_id=? ORDER BY version",
-                    (application_id,),
-                )
-            ]
-            original = db.execute(
-                "SELECT body FROM original_mail WHERE mail_key=?", (row["inbound_key"],)
-            ).fetchone()
-            received = (
-                [{"message_id": row["inbound_key"].removeprefix("mid:"), "body": original["body"]}]
-                if original
-                else []
+            return self._detail(db, application_id, department)
+
+    def _detail(self, db, application_id, department):
+        row = db.execute(
+            "SELECT * FROM applications WHERE id=? AND department=?",
+            (application_id, department),
+        ).fetchone()
+        if row is None:
+            raise LookupError("未找到本部门申请")
+        earlier = db.execute(
+            """SELECT materials, review FROM revisions WHERE application_id=?
+            ORDER BY (version IN (SELECT version FROM review_jobs
+                WHERE application_id=? AND state='completed')) DESC, version DESC LIMIT 1""",
+            (application_id, application_id),
+        ).fetchone()
+        history = db.execute(
+            """SELECT id,category,materials,review,decision FROM applications
+            WHERE department=? AND category=? AND decision IS NOT NULL AND id!=? ORDER BY id DESC LIMIT 10""",
+            (department, row["category"], application_id),
+        ).fetchall()
+        versions = [
+            dict(r)
+            for r in db.execute(
+                "SELECT version,materials,review FROM revisions WHERE application_id=? ORDER BY version",
+                (application_id,),
             )
-            received.extend(
-                dict(r)
-                for r in db.execute(
-                    "SELECT mail_key AS message_id,body FROM incoming_changes WHERE applied_to=? ORDER BY rowid",
-                    (application_id,),
-                )
+        ]
+        original = db.execute(
+            "SELECT body FROM original_mail WHERE mail_key=?", (row["inbound_key"],)
+        ).fetchone()
+        received = (
+            [{"message_id": row["inbound_key"].removeprefix("mid:"), "body": original["body"]}]
+            if original
+            else []
+        )
+        received.extend(
+            dict(r)
+            for r in db.execute(
+                "SELECT mail_key AS message_id,body FROM incoming_changes WHERE applied_to=? ORDER BY rowid",
+                (application_id,),
             )
+        )
         result = dict(row)
         for key in ("materials", "review"):
             result[key] = json.loads(result[key])
@@ -751,20 +754,18 @@ class ProcurementStore:
             for h in history
         ]
         result["changes"] = {}
-        with closing(self.connect()) as db:
-            job = db.execute(
-                "SELECT state,error FROM review_jobs WHERE application_id=? ORDER BY id DESC LIMIT 1",
-                (application_id,),
-            ).fetchone()
+        job = db.execute(
+            "SELECT state,error FROM review_jobs WHERE application_id=? ORDER BY id DESC LIMIT 1",
+            (application_id,),
+        ).fetchone()
         result["model_review"] = dict(job) if job else None
-        with closing(self.connect()) as db:
-            result["notification_attempts"] = [
-                dict(r)
-                for r in db.execute(
-                    "SELECT * FROM notification_attempts WHERE application_id=? ORDER BY id",
-                    (application_id,),
-                )
-            ]
+        result["notification_attempts"] = [
+            dict(r)
+            for r in db.execute(
+                "SELECT * FROM notification_attempts WHERE application_id=? ORDER BY id",
+                (application_id,),
+            )
+        ]
         if earlier:
             before = json.loads(earlier["materials"])
             after = result["materials"]
@@ -885,19 +886,24 @@ class ProcurementStore:
             if row["version"] != job["version"] or row["decision"]:
                 db.execute("UPDATE review_jobs SET state='superseded' WHERE id=?", (job["id"],))
                 return {"skip": True}
-        snapshot = self.detail(row["id"], row["department"])
+        snapshot = self.review_snapshot(row["id"], row["department"])
+        if snapshot["version"] != job["version"]:
+            self.finish_review(dict(job), error="SnapshotVersionChanged")
+            return {"skip": True}
+        return {"job": dict(job), "snapshot": snapshot}
+
+    def review_snapshot(self, application_id: int, department: str) -> dict:
+        """One authorized database view; close it before any model/network call."""
+        from email_agent.procurement_conversation import context, project
+
         with closing(self.connect()) as db:
-            original = db.execute(
-                "SELECT body FROM original_mail WHERE mail_key=?", (row["inbound_key"],)
-            ).fetchone()
-            changes = [
-                r[0]
-                for r in db.execute(
-                    "SELECT body FROM incoming_changes WHERE applied_to=? ORDER BY rowid",
-                    (row["id"],),
-                )
-            ]
-        snapshot["sources"] = ([original[0]] if original else []) + changes
+            if self.postgres is not None:
+                db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            else:
+                db.execute("BEGIN")
+            snapshot = self._detail(db, application_id, department)
+            snapshot["conversation"] = context(project(db, application_id, department))
+            snapshot["sources"] = [entry["body"] for entry in snapshot["mail_history"]]
         from minihermes.ops.procurement import review_equipment, review_subscription
 
         confirmed = {}
@@ -905,7 +911,7 @@ class ProcurementStore:
             confirmed.update(equipment_fields(body))
         rule = review_subscription if snapshot["category"] == "software" else review_equipment
         snapshot["confirmed_materials"] = rule(confirmed)["materials"]
-        return {"job": dict(job), "snapshot": snapshot}
+        return snapshot
 
     def finish_review(self, job, result=None, error=None):
         with closing(self.connect()) as db, db:

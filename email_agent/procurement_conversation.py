@@ -82,3 +82,27 @@ def project(db, ident, department):
     return {'session_id': f'procurement:{ident}', 'application_id': ident,
             'version': application['version'], 'events': events,
             'ordering': 'recorded_order_with_unknown_legacy'}
+
+
+def context(view, recent=20):
+    """Keep recent events, original mail and conservative unresolved question context.
+
+    Delivery is not proof of an answer: retain all followup questions/attempts until
+    a semantic resolution contract exists. Preserve every ambiguous reply target.
+    """
+    events = view['events']
+    keep = {e['source'] for e in events[-recent:]}
+    if events:
+        keep.add(events[0]['source'])
+    keep.update(e['source'] for e in events
+                if e['source'].startswith(('followup:', 'followup_attempt:')))
+    by_source = {e['source']: e for e in events}
+    pending = list(keep)
+    while pending:
+        for target in by_source[pending.pop()]['reply_to']:
+            if target not in keep and target in by_source:
+                keep.add(target)
+                pending.append(target)
+    return view | {'events': [e for e in events if e['source'] in keep],
+                   'recent_limit': recent, 'omitted_count': len(events) - len(keep),
+                   'unresolved_policy': 'retain_all_followup_questions_without_semantic_resolution'}
