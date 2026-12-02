@@ -10,6 +10,7 @@ from email.utils import make_msgid, parseaddr
 from pathlib import Path
 
 from email_agent.events import Event, EventType
+from email_agent.procurement_conversation import record as record_conversation
 
 
 def equipment_fields(body: str) -> dict:
@@ -83,6 +84,11 @@ class ProcurementStore:
             return
         with closing(self.connect()) as db:
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS conversation_index(
+                    id INTEGER PRIMARY KEY, source_type TEXT NOT NULL, source_key TEXT NOT NULL,
+                    application_id INTEGER REFERENCES applications(id), reply_ids TEXT NOT NULL DEFAULT '[]',
+                    recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(source_type,source_key)
+                );
                 CREATE TABLE IF NOT EXISTS original_mail(
                     mail_key TEXT PRIMARY KEY, body TEXT NOT NULL
                 );
@@ -260,6 +266,7 @@ class ProcurementStore:
                         "INSERT OR IGNORE INTO outbound_aliases VALUES(?,?)",
                         (meta["message_id"], outbound[0]),
                     )
+                    record_conversation(db, 'alias', meta['message_id'], outbound[0], [marker])
                     return None
         if sender not in staff:
             return None
@@ -297,6 +304,8 @@ class ProcurementStore:
                 "INSERT OR IGNORE INTO original_mail VALUES(?,?)",
                 (key, meta.get("email_thread", "")),
             )
+            direct_refs = re.findall(r"<[^<>\s]+>", meta.get('in_reply_to', ''))
+            record_conversation(db, 'mail', key, replies=direct_refs or refs)
             existing = db.execute(
                 "SELECT id FROM applications WHERE inbound_key=?", (key,)
             ).fetchone()
@@ -317,6 +326,7 @@ class ProcurementStore:
                     (key, sender, department, json.dumps(materials), json.dumps(review), category),
                 ).lastrowid
                 self._enqueue_review(db, ident)
+                record_conversation(db, 'mail', key, ident)
                 return ident
             rows = db.execute(
                 "SELECT id,inbound_key FROM applications WHERE sender=? AND department=? AND decision IS NULL ORDER BY id",
@@ -411,6 +421,7 @@ class ProcurementStore:
                 (json.dumps(fields), json.dumps(review), ident),
             )
         db.execute("UPDATE incoming_changes SET applied_to=? WHERE mail_key=?", (ident, key))
+        record_conversation(db, 'mail', key, ident)
         if fields == json.loads(row["materials"]):
             db.execute(
                 "INSERT INTO revisions VALUES(?,?,?,?)",
@@ -449,10 +460,16 @@ class ProcurementStore:
                 )
 
                 def draft(kind, body):
-                    db.execute(
+                    inserted = db.execute(
                         "INSERT OR IGNORE INTO followups(application_id,version,kind,body) VALUES(?,?,?,?)",
                         (ident, row["version"], kind, body),
                     )
+                    draft_id = db.execute(
+                        'SELECT id FROM followups WHERE application_id=? AND version=? AND kind=?',
+                        (ident, row['version'], kind),
+                    ).fetchone()[0]
+                    if inserted.rowcount:
+                        record_conversation(db, 'followup', draft_id, ident)
 
                 draft("request", request_text)
                 due = db.execute(
@@ -544,6 +561,7 @@ class ProcurementStore:
                 VALUES(?,?,?,?,'unknown',?,?)""",
                 (draft_id, manager, recipient, row["body"], row["message_id"], wait_seconds),
             ).lastrowid
+            record_conversation(db, 'followup_attempt', attempt, ident)
             return row | {"attempt_id": attempt}
 
     def finish_followup(
@@ -661,6 +679,13 @@ class ProcurementStore:
                     (department,),
                 )
             ]
+
+    def conversation(self, application_id: int, department: str) -> dict:
+        """Read only: never materialize drafts or modify delivery states."""
+        from email_agent.procurement_conversation import project
+
+        with closing(self.connect()) as db:
+            return project(db, application_id, department)
 
     def detail(self, application_id: int, department: str) -> dict:
         with closing(self.connect()) as db:
@@ -803,11 +828,12 @@ class ProcurementStore:
                 "UPDATE followups SET closed_at=CURRENT_TIMESTAMP WHERE application_id=? AND closed_at IS NULL",
                 (application_id,),
             )
-            db.execute(
+            notice_id = db.execute(
                 """INSERT INTO notification_attempts
                 (application_id,actor,recipient,body,state) VALUES(?,?,?,?,'pending')""",
                 (application_id, manager, row["sender"], result_notice(decided)),
-            )
+            ).lastrowid
+            record_conversation(db, 'notification_attempt', notice_id, application_id)
         return self.detail(application_id, department)
 
     def _enqueue_review(self, db, ident):
@@ -955,6 +981,7 @@ class ProcurementStore:
                 (make_msgid(domain="audit-agent.local"), attempt_id),
             )
             db.execute("UPDATE applications SET notification_status='unknown' WHERE id=?", (ident,))
+            record_conversation(db, 'notification_attempt', attempt_id, ident)
             return dict(
                 db.execute(
                     "SELECT * FROM notification_attempts WHERE id=?", (attempt_id,)

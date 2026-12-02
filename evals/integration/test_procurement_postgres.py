@@ -37,8 +37,8 @@ def test_initialize_repeat_constraints_and_version(config):
     from email_agent.procurement_postgres import connect, initialize, schema_version
     from psycopg.errors import ForeignKeyViolation, UniqueViolation
 
-    assert initialize(config) == 1
-    assert initialize(config) == 1
+    assert initialize(config) == 2
+    assert initialize(config) == 2
     with connect(config) as db:
         assert db.execute("SELECT current_database()").fetchone()[0] == "procurement_test"
         permissions = db.execute(
@@ -46,7 +46,7 @@ def test_initialize_repeat_constraints_and_version(config):
         ).fetchone()
         assert permissions == (False, False, False)
         print("PostgreSQL", db.execute("SHOW server_version").fetchone()[0])
-        assert schema_version(db) == 1
+        assert schema_version(db) == 2
         assert db.execute("SELECT count(*) FROM applications").fetchone()[0] == 0
         ident = db.execute("""INSERT INTO applications
             (inbound_key,sender,department,materials,review)

@@ -20,6 +20,7 @@ def fixture_source(tmp_path):
     with store.connect() as db:
         db.execute("UPDATE applications SET id=42 WHERE id=?", (ident,))
         db.execute("UPDATE review_jobs SET application_id=42")
+        db.execute("UPDATE conversation_index SET application_id=42")
         db.execute("INSERT INTO incoming_changes(mail_key,body) VALUES ('mid:unassigned','原文')")
     return source, event
 

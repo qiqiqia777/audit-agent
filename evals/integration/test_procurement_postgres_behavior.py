@@ -96,7 +96,7 @@ def test_intake_interruption_rolls_back_original_and_job(tmp_path, monkeypatch):
         store.intake(event, {"employee@example.test": "设计"})
     from contextlib import closing
     with closing(store.connect()) as db:
-        for table in ["original_mail", "applications", "review_jobs"]:
+        for table in ["original_mail", "applications", "review_jobs", "conversation_index"]:
             assert db.execute("SELECT count(*) FROM " + table).fetchone()[0] == 0
     monkeypatch.setattr(store, "_enqueue_review", original)
     ident = store.intake(event, {"employee@example.test": "设计"})

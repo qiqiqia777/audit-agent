@@ -335,7 +335,7 @@ def smtp_delivery(cfg):
             if record["inbound_key"].startswith("mid:")
             else None
         )
-        return send_email(
+        receipt = send_email(
             host=smtp.host,
             port=smtp.port,
             user=smtp.user,
@@ -348,6 +348,7 @@ def smtp_delivery(cfg):
             references=reply,
             message_id=record.get("outbound_message_id"),
         )
+        return receipt | {'in_reply_to': reply, 'references': reply}
 
     return deliver
 

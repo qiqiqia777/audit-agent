@@ -16,10 +16,11 @@ from email_agent.procurement_postgres import connect, initialize, schema_version
 TABLES = (
     "original_mail", "applications", "outbound_aliases", "review_jobs", "followups",
     "followup_attempts", "incoming_changes", "revisions", "notification_attempts",
+    "conversation_index",
 )
 IDENTITIES = {"applications": "id", "review_jobs": "id", "followups": "id",
               "followup_attempts": "id", "incoming_changes": "arrival_id",
-              "notification_attempts": "id"}
+              "notification_attempts": "id", "conversation_index": "id"}
 
 
 class ImportRejected(RuntimeError):
