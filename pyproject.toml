@@ -23,6 +23,7 @@ procurement-web = "email_agent.procurement_web:main"
 minihermes = "minihermes.__main__:main"
 
 [project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2,<4"]
 # Eval pillar: LLM-as-judge (deterministic evals need only pytest)
 eval = [
     "pytest>=8.0",
