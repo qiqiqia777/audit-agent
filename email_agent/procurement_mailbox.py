@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from email_agent.config import AppConfig
-from email_agent.procurement import ProcurementStore
+from email_agent.procurement_storage import open_store
 from email_agent.sources.imap_poller import ImapPoller
 
 
@@ -46,7 +46,7 @@ def main(argv=None):
     directory = cfg.data_dir / "procurement"
     directory.mkdir(parents=True, exist_ok=True)
     inbox = ProcurementInbox(
-        ProcurementStore(directory / "applications.sqlite", model_review=True), staff
+        open_store(directory / "applications.sqlite", model_review=True), staff
     )
     poller = ImapPoller(inbox, cfg.imap, directory, poll_interval=cfg.poll_interval_seconds)
     if args.once:
