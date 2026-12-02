@@ -6,7 +6,7 @@ import time
 from contextlib import closing, contextmanager
 
 from email_agent.config import AppConfig
-from email_agent.procurement import ProcurementStore
+from email_agent.procurement_storage import open_store
 from minihermes.config import Settings
 from minihermes.loop.models import get_client
 from minihermes.ops.procurement_review import review_request
@@ -74,7 +74,7 @@ def main():
         if not settings.api_key or not settings.base_url or not settings.model:
             parser.error("请填写 GLM_API_KEY、GLM_BASE_URL 和 GLM_MODEL")
     client = get_client(settings)
-    store = ProcurementStore(directory / "applications.sqlite", model_review=True)
+    store = open_store(directory / "applications.sqlite", model_review=True)
     with worker_lock(directory / "review-worker.lock"):
         with closing(store.connect()) as db, db:
             db.execute("UPDATE review_jobs SET state='pending' WHERE state='running'")

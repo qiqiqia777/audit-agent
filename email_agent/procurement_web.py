@@ -14,7 +14,8 @@ from flask import Flask, abort, redirect, render_template_string, request, sessi
 from werkzeug.security import check_password_hash
 
 from email_agent.config import AppConfig
-from email_agent.procurement import ProcurementStore, result_notice
+from email_agent.procurement import result_notice
+from email_agent.procurement_storage import open_store
 from email_agent.sending.smtp import send_email
 from email_agent.sending.whitelist import is_allowed
 
@@ -362,7 +363,7 @@ def main():
     directory = cfg.data_dir / "procurement"
     directory.mkdir(parents=True, exist_ok=True)
     app = create_app(
-        ProcurementStore(directory / "applications.sqlite", model_review=True),
+        open_store(directory / "applications.sqlite", model_review=True),
         roster["managers"],
         smtp_delivery(cfg),
         wait_seconds=int(os.getenv("PROCUREMENT_WAIT_SECONDS", "172800")),

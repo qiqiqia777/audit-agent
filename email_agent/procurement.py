@@ -72,9 +72,15 @@ def equipment_fields(body: str) -> dict:
 
 
 class ProcurementStore:
-    def __init__(self, path: Path, model_review=False):
+    def __init__(self, path: Path, model_review=False, *, postgres=None):
         self.model_review = model_review
         self.path = path
+        self.postgres = postgres
+        if postgres is not None:
+            from email_agent.procurement_postgres import initialize
+
+            initialize(postgres)
+            return
         with closing(self.connect()) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS original_mail(
@@ -185,6 +191,10 @@ class ProcurementStore:
                     )
 
     def connect(self):
+        if self.postgres is not None:
+            from email_agent.procurement_pg_adapter import BusinessConnection
+
+            return BusinessConnection(self.postgres)
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row
         return db
@@ -346,7 +356,7 @@ class ProcurementStore:
             if not candidates:
                 return None
             db.execute(
-                "INSERT INTO incoming_changes VALUES(?,?,?,?,?,NULL,?)",
+                "INSERT INTO incoming_changes(mail_key,sender,department,patch,candidates,applied_to,body) VALUES(?,?,?,?,?,NULL,?)",
                 (
                     key,
                     sender,
