@@ -46,10 +46,12 @@ def verify_reference(snapshot, field, value, proof):
         or question['direction'] != 'outbound' or question['state'] != 'sent'
         or reply['direction'] != 'inbound' or reply['state'] != 'received'
         or reply['reply_status'] != 'unique' or reply['reply_to'] != [question['source']]
-        or question['body'] != proof['question_quote'] or reply['body'] != proof['reply_quote']
         or question['order'] is None or reply['order'] is None or question['order'] >= reply['order']
     ):
         raise ValueError('问答必须关联实际已发送问题与唯一员工回复，完整原文不可截断')
+    for field, event in [('question_quote', question), ('reply_quote', reply)]:
+        if event['body'] != proof[field]:
+            raise ValueError(f'{field} 与完整原文不一致，须从 read_request 逐字复制，包括首尾空白和换行，不可截断')
     inbound = [e for e in events if e['direction'] == 'inbound']
     if not inbound or inbound[-1]['source'] != reply['source']:
         raise ValueError('指代证据须来自最新员工回复，不能回用旧回答')

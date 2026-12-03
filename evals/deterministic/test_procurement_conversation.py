@@ -1,5 +1,7 @@
 import pytest
 
+from types import SimpleNamespace
+
 from email_agent.events import Event, EventType
 from email_agent.procurement import ProcurementStore
 
@@ -9,6 +11,32 @@ def mail(mid, body, subject='设备采购申请', reply=''):
         'from': 'staff@example.invalid', 'subject': subject,
         'message_id': mid, 'email_thread': body, 'in_reply_to': reply,
     })
+
+
+@pytest.mark.parametrize('as_list', [False, True])
+def test_received_folded_audit_header_preserves_sent_question_alias(tmp_path, as_list):
+    from email_agent.config import ImapConfig
+    from email_agent.procurement_mailbox import ProcurementInbox
+    from email_agent.sources.imap_poller import ImapPoller
+
+    store = ProcurementStore(tmp_path / 'folded.sqlite')
+    staff = {'staff@example.invalid': 'design'}
+    ident = store.intake(mail('<initial@test>', '采购对象：显示器'), staff)
+    draft = store.followups(ident, 'design', 100)[0]
+    sent = store.claim_followup(ident, 'design', draft['id'])
+    store.finish_followup(draft['id'], 'sent', 100, 60, attempt_id=sent['attempt_id'])
+    marker = '\r\n ' + sent['message_id'] + ' \r\n'
+    received = SimpleNamespace(subject='采购补件', text=sent['body'], from_='staff@example.invalid',
+                               to=('staff@example.invalid',), date=None, uid='1',
+                               headers={'x-audit-message-id': [marker] if as_list else marker})
+    poller = ImapPoller(ProcurementInbox(store, staff),
+                        ImapConfig('unused.invalid', 993, '', '', 'INBOX'), tmp_path)
+    poller._emit_email(received, '<provider@test>')
+    store.intake(mail('<reply@test>', '后者', 'Re:', '<provider@test>'), staff)
+    events = store.conversation(ident, 'design')['events']
+    assert len(events) == 3  # Echo is an alias, never employee material.
+    assert events[-1]['reply_to'] == [events[1]['source']]
+    assert events[-1]['reply_status'] == 'unique'
 
 
 def test_conversation_recovers_order_sources_and_permissions(tmp_path):

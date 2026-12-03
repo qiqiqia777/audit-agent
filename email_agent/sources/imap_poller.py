@@ -293,7 +293,7 @@ class ImapPoller(ThreadedEventSource):
         headers = getattr(m, "headers", {}) or {}
         def header(name):
             values = headers.get(name) or ()
-            return values if isinstance(values, str) else " ".join(map(str, values))
+            return (values if isinstance(values, str) else " ".join(map(str, values))).strip()
         self.emit(
             Event(
                 event_type=EventType.EMAIL_INBOUND,

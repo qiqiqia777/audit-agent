@@ -52,6 +52,22 @@ def pair(store, ident, mid='<answer@test>'):
             'question_quote': question['body'], 'reply_quote': reply['body']}
 
 
+def test_reference_reports_exact_quote_mismatch_and_accepts_full_retry(tmp_path):
+    from minihermes.ops.procurement_review import review_request
+    store, inbox, ident, question = sent_question(tmp_path)
+    answer(inbox, ident, question, '后者\r\n')
+    proof = pair(store, ident)
+    good = client_for(MATERIALS | {'price_basis': 'all_seats'},
+                      {k: BODY for k in MATERIALS} | {'price_basis': proof})
+    bad = client_for(MATERIALS | {'price_basis': 'all_seats'},
+                     {k: BODY for k in MATERIALS} | {'price_basis': proof | {'reply_quote': '后者'}})
+    good._script.insert(1, bad._script[1])
+    result = review_request(good, 'scripted', store.review_snapshot(ident, 'design'))
+    assert result['review']['evidence']['price_basis']['reply_quote'] == '后者\r\n'
+    errors = [call['output'] for call in result['trace'] if call['output'].startswith('Error')]
+    assert len(errors) == 1 and 'reply_quote' in errors[0] and '换行' in errors[0]
+
+
 @pytest.mark.parametrize('reply,prior', [('后者', '后者'), ('按上次说的', '后者'),
                                       ('按上次说的', '费用口径：全部席位')])
 def test_reference_public_chain_saves_verified_pair_and_restarts(tmp_path, reply, prior):
