@@ -124,6 +124,9 @@ class ImapToolsClient:
     def uids(self) -> list[str]:
         return list(self._box.uids())
 
+    def uidvalidity(self) -> int:
+        return self._box.folder.status(self._folder, ['UIDVALIDITY'])['UIDVALIDITY']
+
 
 class ImapPoller(ThreadedEventSource):
     def __init__(
@@ -140,6 +143,9 @@ class ImapPoller(ThreadedEventSource):
         super().__init__(name="imap", event_queue=event_queue)
         self._imap = imap
         self._state_path = data_dir / "imap_state.json"
+        self._durable = bool(getattr(event_queue, 'persist_before_cursor', False))
+        if self._durable:
+            self._state_path = data_dir / ('imap_ingress_' + event_queue.cursor_scope + '.json')
         self.poll_interval = poll_interval
         self._startup_time = _as_naive(startup_time) or datetime.now()
         self._fresh_window_minutes = fresh_window_minutes
@@ -239,7 +245,14 @@ class ImapPoller(ThreadedEventSource):
             since_date = datetime.strptime(state["since_date"], "%Y-%m-%d").date() - timedelta(days=1)
 
         emitted = 0
+        uidvalidity = None
         with self._client_factory() as client:
+            if self._durable:
+                uidvalidity = int(client.uidvalidity())
+                if uidvalidity <= 0:
+                    raise ValueError('Invalid IMAP UIDVALIDITY')
+                if state is not None and state.get('uidvalidity') != uidvalidity:
+                    fresh = True
             if fresh:
                 all_uids = [int(u) for u in client.uids()]
                 last_uid = max(all_uids) if all_uids else 0
@@ -250,22 +263,29 @@ class ImapPoller(ThreadedEventSource):
                     for m in client.fetch(_since(since_date), mark_seen=False)
                     if (_as_naive(getattr(m, "date", None)) or datetime.min) >= window_start
                 ]
+                if self._durable:
+                    # No baseline skip: a crash before the first cursor write must
+                    # remain replayable even after the startup freshness window.
+                    candidates = list(client.fetch('ALL', mark_seen=False))
+                    last_uid = 0
             else:
                 last_uid = int(state["last_uid"])
                 seen = dict.fromkeys(state.get("seen_ids", []))
-                candidates = [
-                    m for m in client.fetch(_since(since_date), mark_seen=False) if int(m.uid) > last_uid
-                ]
+                criteria = 'ALL' if self._durable else _since(since_date)
+                candidates = [m for m in client.fetch(criteria, mark_seen=False) if int(m.uid) > last_uid]
 
-            candidates.sort(key=lambda m: (_as_naive(getattr(m, "date", None)) or datetime.min, int(m.uid)))
+            if self._durable:
+                candidates.sort(key=lambda m: int(m.uid))
+            else:
+                candidates.sort(key=lambda m: (_as_naive(getattr(m, "date", None)) or datetime.min, int(m.uid)))
 
             for m in candidates:
                 mid = _message_id(m)
-                if mid and mid in seen:
+                if mid and mid in seen and not self._durable:
                     logger.info("跳过已见 Message-ID: uid=%s", m.uid)
                     last_uid = max(last_uid, int(m.uid))
                     continue
-                self._emit_email(m, mid)
+                self._emit_email(m, mid, uidvalidity)
                 emitted += 1
                 if mid:
                     seen[mid] = None
@@ -277,13 +297,14 @@ class ImapPoller(ThreadedEventSource):
                 "last_uid": last_uid,
                 "seen_ids": list(seen)[-SEEN_IDS_CAP:],
                 "since_date": datetime.now().date().isoformat(),
+                **({'uidvalidity': uidvalidity} if self._durable else {}),
             },
         )
         if emitted:
             logger.info("IMAP 轮询产生 %d 个邮件事件（游标推进到 uid=%s）", emitted, last_uid)
         return emitted
 
-    def _emit_email(self, m: Any, mid: str) -> None:
+    def _emit_email(self, m: Any, mid: str, uidvalidity=None) -> None:
         subject = str(getattr(m, "subject", "") or "")
         body = str(getattr(m, "text", "") or "")
         from_ = str(getattr(m, "from_", "") or "")
@@ -304,6 +325,7 @@ class ImapPoller(ThreadedEventSource):
                     "references": header("references"),
                     "audit_message_id": header("x-audit-message-id"),
                     "uid": str(getattr(m, "uid", "")),
+                    **({'uidvalidity': str(uidvalidity)} if uidvalidity is not None else {}),
                     "from": from_,
                     "to": to,
                     "subject": subject,

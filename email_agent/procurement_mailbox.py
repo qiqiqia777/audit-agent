@@ -36,6 +36,8 @@ def main(argv=None):
         "--roster", required=True, type=Path, help="JSON 名册，staff 为员工邮箱到部门的映射"
     )
     parser.add_argument("--env-file")
+    parser.add_argument('--durable-ingress', action='store_true',
+                        help='仅持久化入站邮件和事件；需要显式 PostgreSQL 配置')
     parser.add_argument("--once", action="store_true", help="执行一次同步")
     args = parser.parse_args(argv)
     cfg = AppConfig.from_env(args.env_file)
@@ -45,6 +47,21 @@ def main(argv=None):
     staff = {mailbox.strip().casefold(): dept for mailbox, dept in roster["staff"].items()}
     directory = cfg.data_dir / "procurement"
     directory.mkdir(parents=True, exist_ok=True)
+    if args.durable_ingress:
+        from email_agent.procurement_ingress import DurableInbox
+        store = open_store(directory / 'applications.sqlite', model_review=True)
+        if store.postgres is None:
+            parser.error('--durable-ingress requires PROCUREMENT_POSTGRES_CONFIG')
+        poller = ImapPoller(DurableInbox(store.postgres, cfg.imap), cfg.imap, directory,
+                            poll_interval=cfg.poll_interval_seconds)
+        if args.once:
+            poller.poll_once()
+        else:
+            try:
+                poller.run()
+            except KeyboardInterrupt:
+                poller.stop()
+        return
     inbox = ProcurementInbox(
         open_store(directory / "applications.sqlite", model_review=True), staff
     )

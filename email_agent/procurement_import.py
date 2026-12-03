@@ -61,10 +61,11 @@ def import_sqlite(source, config):
             ProcurementStore(snapshot)
             with closing(sqlite3.connect(snapshot)) as src, connect(config) as db:
                 schema_version(db)
+                target_tables = TABLES + ('inbound_mail', 'inbound_events')
                 db.execute(sql.SQL("LOCK TABLE {} IN ACCESS EXCLUSIVE MODE").format(
-                    sql.SQL(",").join(sql.Identifier(t) for t in TABLES)))
+                    sql.SQL(",").join(sql.Identifier(t) for t in target_tables)))
                 if any(db.execute(sql.SQL("SELECT 1 FROM {} LIMIT 1").format(
-                    sql.Identifier(t))).fetchone() for t in TABLES):
+                    sql.Identifier(t))).fetchone() for t in target_tables):
                     raise ImportRejected("Target is not empty; import refused")
                 counts = {}
                 digests = {}
