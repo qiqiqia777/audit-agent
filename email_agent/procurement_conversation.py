@@ -1,5 +1,12 @@
 """Authorized business-source projection; no duplicate bodies or delivery states."""
 import json
+import re
+
+
+def inbound_message_id(key):
+    """Recover the wire ID from legacy or mailbox-scoped business source keys."""
+    match = re.fullmatch(r'(?:[0-9a-f]{64}:)?mid:(.+)', key)
+    return match[1] if match else None
 
 
 def record(db, kind, key, ident=None, replies=None):
@@ -45,14 +52,14 @@ def project(db, ident, department):
     if original:
         key = application['inbound_key']
         add('mail', key, 'inbound', original['body'], 'received',
-            key[4:] if key.startswith('mid:') else None)
+            inbound_message_id(key))
     for row in db.execute(
         'SELECT * FROM incoming_changes WHERE applied_to=? AND department=? AND sender=? ORDER BY rowid',
         (ident, department, application['sender']),
     ):
         key = row['mail_key']
         add('mail', key, 'inbound', row['body'], 'received',
-            key[4:] if key.startswith('mid:') else None)
+            inbound_message_id(key))
     for row in db.execute('SELECT * FROM followups WHERE application_id=? ORDER BY id', (ident,)):
         attempts = db.execute('SELECT * FROM followup_attempts WHERE followup_id=? ORDER BY id',
                               (row['id'],)).fetchall()

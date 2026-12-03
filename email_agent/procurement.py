@@ -243,7 +243,12 @@ class ProcurementStore:
                     fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
     def intake(self, event: Event, staff: dict[str, str]) -> int | None:
-        """staff maps registered mailbox addresses to their departments."""
+        """Own a transaction for the direct mailbox compatibility path."""
+        with closing(self.connect()) as db, db:
+            return self._intake(db, event, staff)
+
+    def _intake(self, db, event: Event, staff: dict[str, str], source_key=None) -> int | None:
+        """Apply existing routing rules inside a caller-owned transaction."""
         from minihermes.ops.procurement import review_equipment, review_subscription
 
         if event.event_type != EventType.EMAIL_INBOUND:
@@ -253,27 +258,26 @@ class ProcurementStore:
         subject = meta.get("subject", "")
         marker = meta.get("audit_message_id")
         if marker and meta.get("message_id"):
-            with closing(self.connect()) as db, db:
-                outbound = db.execute(
-                    """SELECT application_id FROM followups WHERE message_id=?
-                    UNION ALL SELECT application_id FROM notification_attempts WHERE message_id=?
-                    UNION ALL SELECT f.application_id FROM followup_attempts t JOIN followups f
-                    ON f.id=t.followup_id WHERE t.message_id=? LIMIT 1""",
-                    (marker, marker, marker),
-                ).fetchone()
-                if outbound:
-                    db.execute(
-                        "INSERT OR IGNORE INTO outbound_aliases VALUES(?,?)",
-                        (meta["message_id"], outbound[0]),
-                    )
-                    record_conversation(db, 'alias', meta['message_id'], outbound[0], [marker])
-                    return None
+            outbound = db.execute(
+                """SELECT application_id FROM followups WHERE message_id=?
+                UNION ALL SELECT application_id FROM notification_attempts WHERE message_id=?
+                UNION ALL SELECT f.application_id FROM followup_attempts t JOIN followups f
+                ON f.id=t.followup_id WHERE t.message_id=? LIMIT 1""",
+                (marker, marker, marker),
+            ).fetchone()
+            if outbound:
+                db.execute(
+                    "INSERT OR IGNORE INTO outbound_aliases VALUES(?,?)",
+                    (meta["message_id"], outbound[0]),
+                )
+                record_conversation(db, 'alias', meta['message_id'], outbound[0], [marker])
+                return None
         if sender not in staff:
             return None
         message_id = meta.get("message_id")
         if not message_id and not meta.get("uid"):
             raise ValueError("采购入站事件缺少 Message-ID 和邮箱 UID")
-        key = "mid:" + message_id if message_id else "uid:" + str(meta["uid"])
+        key = source_key or ("mid:" + message_id if message_id else "uid:" + str(meta["uid"]))
         materials = equipment_fields(meta.get("email_thread", ""))
         department = staff[sender]
         refs = re.findall(
@@ -287,99 +291,107 @@ class ProcurementStore:
             if subject.startswith("软件订阅申请")
             else None
         )
-        with closing(self.connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            # Self-mail demos receive our own requests and result notifications too.
-            if (
-                message_id
-                and db.execute(
-                    """SELECT 1 FROM followups WHERE message_id=?
-                UNION ALL SELECT 1 FROM notification_attempts WHERE message_id=?
-                UNION ALL SELECT 1 FROM followup_attempts WHERE message_id=? LIMIT 1""",
-                    (message_id, message_id, message_id),
-                ).fetchone()
-            ):
-                return None
-            db.execute(
-                "INSERT OR IGNORE INTO original_mail VALUES(?,?)",
-                (key, meta.get("email_thread", "")),
-            )
-            direct_refs = re.findall(r"<[^<>\s]+>", meta.get('in_reply_to', ''))
-            record_conversation(db, 'mail', key, replies=direct_refs or refs)
-            existing = db.execute(
-                "SELECT id FROM applications WHERE inbound_key=?", (key,)
+        db.execute("BEGIN IMMEDIATE")
+        if source_key:
+            legacy_key = "mid:" + message_id if message_id else "uid:" + str(meta["uid"])
+            if db.execute('SELECT 1 FROM original_mail WHERE mail_key=?', (legacy_key,)).fetchone():
+                # Legacy records have no mailbox scope. Do not guess that this
+                # queued copy is a new request or silently merge another mailbox.
+                raise ValueError('Legacy mail source requires explicit reconciliation')
+        # Self-mail demos receive our own requests and result notifications too.
+        if (
+            message_id
+            and db.execute(
+                """SELECT 1 FROM followups WHERE message_id=?
+            UNION ALL SELECT 1 FROM notification_attempts WHERE message_id=?
+            UNION ALL SELECT 1 FROM followup_attempts WHERE message_id=? LIMIT 1""",
+                (message_id, message_id, message_id),
             ).fetchone()
-            if existing:
-                return existing[0]
-            change = db.execute(
-                "SELECT applied_to FROM incoming_changes WHERE mail_key=?", (key,)
-            ).fetchone()
-            if change:
-                return change[0]
-            if category and not (refs or numbers):
-                review = (review_subscription if category == "software" else review_equipment)(
-                    materials
-                )
-                ident = db.execute(
-                    """INSERT INTO applications(inbound_key,sender,department,materials,review,category)
-                    VALUES(?,?,?,?,?,?)""",
-                    (key, sender, department, json.dumps(materials), json.dumps(review), category),
-                ).lastrowid
-                self._enqueue_review(db, ident)
-                record_conversation(db, 'mail', key, ident)
-                return ident
-            rows = db.execute(
-                "SELECT id,inbound_key FROM applications WHERE sender=? AND department=? AND decision IS NULL ORDER BY id",
-                (sender, department),
-            ).fetchall()
-            ref_keys = {"mid:" + ref for ref in refs}
-            matched = {r["id"] for r in rows if r["inbound_key"] in ref_keys}
-            for reference in refs:
-                alias = db.execute(
-                    """SELECT o.application_id FROM outbound_aliases o JOIN applications a
-                    ON a.id=o.application_id WHERE o.message_id=? AND a.sender=? AND a.department=?
-                    AND a.decision IS NULL""",
-                    (reference, sender, department),
-                ).fetchone()
-                if alias:
-                    matched.add(alias[0])
-                outbound = db.execute(
-                    """SELECT f.application_id FROM followups f JOIN applications a
-                    ON a.id=f.application_id LEFT JOIN followup_attempts t ON t.followup_id=f.id
-                    WHERE (f.message_id=? OR t.message_id=?) AND a.sender=? AND a.department=?
-                    AND a.decision IS NULL""",
-                    (reference, reference, sender, department),
-                ).fetchone()
-                if outbound:
-                    matched.add(outbound[0])
-            for mid in ref_keys:
-                previous = db.execute(
-                    "SELECT applied_to FROM incoming_changes WHERE mail_key=? AND sender=? AND department=?",
-                    (mid, sender, department),
-                ).fetchone()
-                if previous and previous[0]:
-                    matched.add(previous[0])
-            owned = {r["id"] for r in rows}
-            if (numbers | matched) - owned:
-                return None
-            candidates = sorted((numbers | matched) & owned) if numbers or refs else sorted(owned)
-            if not candidates:
-                return None
-            db.execute(
-                "INSERT INTO incoming_changes(mail_key,sender,department,patch,candidates,applied_to,body) VALUES(?,?,?,?,?,NULL,?)",
-                (
-                    key,
-                    sender,
-                    department,
-                    json.dumps(materials),
-                    json.dumps(candidates),
-                    meta.get("email_thread", ""),
-                ),
-            )
-            if len(candidates) == 1 and (numbers or matched):
-                self._apply_change(db, key, candidates[0], department)
-                return candidates[0]
+        ):
             return None
+        db.execute(
+            "INSERT OR IGNORE INTO original_mail VALUES(?,?)",
+            (key, meta.get("email_thread", "")),
+        )
+        direct_refs = re.findall(r"<[^<>\s]+>", meta.get('in_reply_to', ''))
+        record_conversation(db, 'mail', key, replies=direct_refs or refs)
+        existing = db.execute(
+            "SELECT id FROM applications WHERE inbound_key=?", (key,)
+        ).fetchone()
+        if existing:
+            return existing[0]
+        change = db.execute(
+            "SELECT applied_to FROM incoming_changes WHERE mail_key=?", (key,)
+        ).fetchone()
+        if change:
+            return change[0]
+        if category and not (refs or numbers):
+            review = (review_subscription if category == "software" else review_equipment)(
+                materials
+            )
+            ident = db.execute(
+                """INSERT INTO applications(inbound_key,sender,department,materials,review,category)
+                VALUES(?,?,?,?,?,?)""",
+                (key, sender, department, json.dumps(materials), json.dumps(review), category),
+            ).lastrowid
+            self._enqueue_review(db, ident)
+            record_conversation(db, 'mail', key, ident)
+            return ident
+        rows = db.execute(
+            "SELECT id,inbound_key FROM applications WHERE sender=? AND department=? AND decision IS NULL ORDER BY id",
+            (sender, department),
+        ).fetchall()
+        ref_keys = {"mid:" + ref for ref in refs}
+        if source_key:
+            prefix = source_key.split(":", 1)[0] + ":"
+            ref_keys.update(prefix + "mid:" + ref for ref in refs)
+        matched = {r["id"] for r in rows if r["inbound_key"] in ref_keys}
+        for reference in refs:
+            alias = db.execute(
+                """SELECT o.application_id FROM outbound_aliases o JOIN applications a
+                ON a.id=o.application_id WHERE o.message_id=? AND a.sender=? AND a.department=?
+                AND a.decision IS NULL""",
+                (reference, sender, department),
+            ).fetchone()
+            if alias:
+                matched.add(alias[0])
+            outbound = db.execute(
+                """SELECT f.application_id FROM followups f JOIN applications a
+                ON a.id=f.application_id LEFT JOIN followup_attempts t ON t.followup_id=f.id
+                WHERE (f.message_id=? OR t.message_id=?) AND a.sender=? AND a.department=?
+                AND a.decision IS NULL""",
+                (reference, reference, sender, department),
+            ).fetchone()
+            if outbound:
+                matched.add(outbound[0])
+        for mid in ref_keys:
+            previous = db.execute(
+                "SELECT applied_to FROM incoming_changes WHERE mail_key=? AND sender=? AND department=?",
+                (mid, sender, department),
+            ).fetchone()
+            if previous and previous[0]:
+                matched.add(previous[0])
+        owned = {r["id"] for r in rows}
+        if (numbers | matched) - owned:
+            return None
+        candidates = sorted((numbers | matched) & owned) if numbers or refs else sorted(owned)
+        if not candidates:
+            return None
+        db.execute(
+            "INSERT INTO incoming_changes(mail_key,sender,department,patch,candidates,applied_to,body) VALUES(?,?,?,?,?,NULL,?)",
+            (
+                key,
+                sender,
+                department,
+                json.dumps(materials),
+                json.dumps(candidates),
+                meta.get("email_thread", ""),
+            ),
+        )
+        if len(candidates) == 1 and (numbers or matched):
+            self._apply_change(db, key, candidates[0], department)
+            return candidates[0]
+        return None
 
     def _apply_change(self, db, key, ident, department):
         from minihermes.ops.procurement import review_equipment, review_subscription
