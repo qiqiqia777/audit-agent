@@ -55,6 +55,9 @@ class FakeClient:
         self.fetch_mark_seen.append(mark_seen)
         return list(self.messages)
 
+    def uidvalidity(self):
+        return getattr(self, "epoch", 1)
+
     def uids(self):
         return [m.uid for m in self.messages]
 
