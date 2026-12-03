@@ -124,9 +124,10 @@ def test_upgrade_v3_preserves_pending_mail_and_is_repeatable(config):
     event = DurableInbox(config, IMAP).put(mail('<upgrade@test>'))
     with connect(config) as db:
         db.execute('DROP TABLE inbound_resolutions')
+        db.execute('ALTER TABLE inbound_events DROP COLUMN first_attempt_at, DROP COLUMN completed_at')
         db.execute('UPDATE procurement_schema_version SET version=3')
-    assert initialize(config) == 4
-    assert initialize(config) == 4
+    assert initialize(config) == 5
+    assert initialize(config) == 5
     with connect(config) as db:
         assert db.execute('SELECT event_id,state,attempts FROM inbound_events').fetchone() == (event, 'pending', 0)
 

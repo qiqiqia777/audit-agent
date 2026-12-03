@@ -178,7 +178,7 @@ class Consumer:
                     self.blocked = {'event_id': row['event_id'], 'reason': 'unknown_dependency' if key is None else row['state']}
             if head is None:
                 return False
-            db.execute("UPDATE inbound_events SET state='processing',attempts=attempts+1,error=NULL WHERE id=?",
+            db.execute("UPDATE inbound_events SET state='processing',attempts=attempts+1,error=NULL,first_attempt_at=CASE WHEN attempts=0 THEN extract(epoch FROM clock_timestamp()) ELSE first_attempt_at END WHERE id=?",
                        (head['id'],))
             payload = db.execute('SELECT payload FROM inbound_mail WHERE source_key=?',
                                  (head['source_key'],)).fetchone()[0]
@@ -188,7 +188,7 @@ class Consumer:
                 ident = self.store._intake(db, Event.from_dict(json.loads(payload)), self.staff,
                                           source_key=head['source_key'])
                 saved = db.execute(
-                    "UPDATE inbound_events SET state='succeeded',application_id=? "
+                    "UPDATE inbound_events SET state='succeeded',application_id=?,completed_at=extract(epoch FROM clock_timestamp()) "
                     "WHERE id=? AND state='processing' AND attempts=?",
                     (ident, head['id'], attempt),
                 )
