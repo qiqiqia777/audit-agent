@@ -923,6 +923,10 @@ class ProcurementStore:
             confirmed.update(equipment_fields(body))
         rule = review_subscription if snapshot["category"] == "software" else review_equipment
         snapshot["confirmed_materials"] = rule(confirmed)["materials"]
+        from minihermes.ops.procurement_evidence import needs_reference
+
+        if needs_reference(snapshot):
+            snapshot["confirmed_materials"].pop("price_basis", None)
         return snapshot
 
     def finish_review(self, job, result=None, error=None):

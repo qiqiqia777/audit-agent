@@ -103,6 +103,10 @@ def context(view, recent=20):
         keep.add(events[0]['source'])
     keep.update(e['source'] for e in events
                 if e['source'].startswith(('followup:', 'followup_attempt:')))
+    # Preserve every earlier answer to retained questions. Dropping one could
+    # make a later 'as before' look uniquely supported when it is ambiguous.
+    keep.update(e['source'] for e in events if e['direction'] == 'inbound'
+                and any(target in keep for target in e['reply_to']))
     by_source = {e['source']: e for e in events}
     pending = list(keep)
     while pending:
