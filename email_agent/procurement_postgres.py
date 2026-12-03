@@ -57,13 +57,13 @@ def connect(config):
 
 def schema_version(db):
     rows = db.execute("SELECT version FROM procurement_schema_version").fetchall()
-    if len(rows) != 1 or rows[0][0] != 1:
+    if len(rows) != 1 or rows[0][0] not in (1, 2):
         raise SchemaVersionError("Unsupported procurement schema version")
-    return 1
+    return rows[0][0]
 
 
 def initialize(config):
-    """Atomically initialize a dedicated empty schema; repeat only known version 1."""
+    """Atomically initialize or upgrade a dedicated versioned schema."""
     with connect(config) as db:
         from psycopg import sql
 
@@ -80,8 +80,13 @@ def initialize(config):
                 "followups", "followup_attempts", "incoming_changes", "revisions",
                 "notification_attempts", "procurement_schema_version",
             }
+            version = schema_version(db)
+            if version == 2:
+                expected.add('conversation_index')
             if tables != expected:
-                raise SchemaVersionError("Procurement schema table inventory differs from version 1")
+                raise SchemaVersionError("Procurement schema table inventory differs from version")
+            if version == 1:
+                db.execute(Path(__file__).with_name('procurement_schema_v2.sql').read_text())
             return schema_version(db)
         other_objects = db.execute(
             "SELECT 1 FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid "
@@ -91,6 +96,7 @@ def initialize(config):
             raise SchemaVersionError("Refusing an unversioned nonempty schema")
         migration = Path(__file__).with_name("procurement_schema_v1.sql").read_text()
         db.execute(migration)
+        db.execute(Path(__file__).with_name('procurement_schema_v2.sql').read_text())
         return schema_version(db)
 
 
