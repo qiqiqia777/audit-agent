@@ -81,10 +81,10 @@ def test_old_first_mail_order_and_v2_upgrade(config, tmp_path):
     from email_agent.procurement_postgres import connect, initialize
     inbox = DurableInbox(config, IMAP)
     with connect(config) as db:
-        db.execute('DROP TABLE inbound_events, inbound_mail')
+        db.execute('DROP TABLE inbound_resolutions, inbound_events, inbound_mail')
         db.execute('UPDATE procurement_schema_version SET version=2')
         db.execute("INSERT INTO original_mail VALUES ('legacy', 'legacy body')")
-    assert initialize(config) == 3
+    assert initialize(config) == 4
     now = datetime.now()
     messages = [FakeMessage('2', 'second', datetime(2020, 1, 1), '', 'two'),
                 FakeMessage('1', 'first', datetime(2020, 1, 2), '', 'one')]
