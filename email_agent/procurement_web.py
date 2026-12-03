@@ -326,15 +326,12 @@ def create_app(store, managers, deliver, wait_seconds=48 * 3600):
 
 
 def smtp_delivery(cfg):
+    from email_agent.procurement_conversation import inbound_message_id
     def deliver(record, body):
         smtp = cfg.smtp
         if smtp is None or not is_allowed(record["sender"], cfg.send_whitelist):
             raise PermissionError("请核对测试邮箱及发件白名单")
-        reply = (
-            record["inbound_key"].removeprefix("mid:")
-            if record["inbound_key"].startswith("mid:")
-            else None
-        )
+        reply = inbound_message_id(record['inbound_key'])
         receipt = send_email(
             host=smtp.host,
             port=smtp.port,
