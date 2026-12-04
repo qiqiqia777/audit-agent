@@ -86,14 +86,11 @@ class Consumer:
         finally:
             self._processing.release()
 
-    def _dependency(self, row, rows, seen=None):
+    def _dependency(self, row, sources, dependencies, metadata):
+        """Resolve one row from already-resolved, strictly earlier receive IDs."""
         if row['application_id'] is not None:
             return ('application', row['application_id'])
-        seen = set() if seen is None else seen
-        if row['id'] in seen:
-            return None
-        seen = seen | {row['id']}
-        meta = json.loads(row['payload'])['metadata']
+        meta = metadata[row['id']]
         # A durably received malformed field must reach bounded business failure,
         # rather than crashing scheduling forever before attempts are recorded.
         if any(not isinstance(meta.get(field, ''), str)
@@ -114,13 +111,13 @@ class Consumer:
             keys.add(('application', ident))
         for ref in refs:
             source = row['source_key'].split(':', 1)[0] + ':mid:' + ref
-            prior = next((r for r in rows if r['source_key'] == source and r['id'] < row['id']), None)
-            if prior:
-                prior_meta = json.loads(prior['payload'])['metadata']
+            prior = sources.get(source)
+            if prior is not None and prior['id'] < row['id']:
+                prior_meta = metadata[prior['id']]
                 if (not isinstance(prior_meta.get('from', ''), str)
                         or parseaddr(prior_meta.get('from', ''))[1].casefold() != sender):
                     return None
-                key = self._dependency(prior, rows, seen)
+                key = dependencies.get(prior['id'])
                 if key is None:
                     return None
                 keys.add(key)
@@ -159,13 +156,20 @@ class Consumer:
         db = self.db
         with db:
             rows = db.execute('SELECT e.*,m.payload FROM inbound_events e JOIN inbound_mail m USING(source_key) ORDER BY e.id').fetchall()
+            # Receive IDs form a DAG: references only reuse earlier rows. Parse
+            # each payload once and share results throughout this one snapshot,
+            # avoiding recursion and repeated expansion of References ancestors.
+            sources = {row['source_key']: row for row in rows}
+            metadata = {row['id']: json.loads(row['payload'])['metadata'] for row in rows}
+            dependencies = {}
             blocked = set()
             head = None
             self.blocked = None
             for row in rows:
+                key = self._dependency(row, sources, dependencies, metadata)
+                dependencies[row['id']] = key
                 if row['state'] == 'succeeded':
                     continue
-                key = self._dependency(row, rows)
                 ready = row['state'] == 'pending' or (row['state'] == 'retry' and (row['next_attempt_at'] or 0) <= time.time())
                 if ready and not blocked:
                     head = row
