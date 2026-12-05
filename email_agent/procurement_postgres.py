@@ -57,7 +57,7 @@ def connect(config):
 
 def schema_version(db):
     rows = db.execute("SELECT version FROM procurement_schema_version").fetchall()
-    if len(rows) != 1 or rows[0][0] not in (1, 2, 3, 4):
+    if len(rows) != 1 or rows[0][0] not in (1, 2, 3, 4, 5):
         raise SchemaVersionError("Unsupported procurement schema version")
     return rows[0][0]
 
@@ -95,6 +95,8 @@ def initialize(config):
                 db.execute(Path(__file__).with_name('procurement_schema_v3.sql').read_text())
             if version < 4:
                 db.execute(Path(__file__).with_name('procurement_schema_v4.sql').read_text())
+            if version < 5:
+                db.execute(Path(__file__).with_name('procurement_schema_v5.sql').read_text())
             return schema_version(db)
         other_objects = db.execute(
             "SELECT 1 FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid "
@@ -107,6 +109,7 @@ def initialize(config):
         db.execute(Path(__file__).with_name('procurement_schema_v2.sql').read_text())
         db.execute(Path(__file__).with_name('procurement_schema_v3.sql').read_text())
         db.execute(Path(__file__).with_name('procurement_schema_v4.sql').read_text())
+        db.execute(Path(__file__).with_name('procurement_schema_v5.sql').read_text())
         return schema_version(db)
 
 

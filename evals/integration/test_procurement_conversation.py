@@ -19,8 +19,8 @@ def test_v1_upgrade_keeps_legacy_order_unknown(tmp_path):
     with connect(store.postgres) as db:
         db.execute('DROP TABLE inbound_resolutions, inbound_events, inbound_mail, conversation_index')
         db.execute('UPDATE procurement_schema_version SET version=1')
-    assert initialize(store.postgres) == 4
-    assert initialize(store.postgres) == 4
+    assert initialize(store.postgres) == 5
+    assert initialize(store.postgres) == 5
     events = store.conversation(ident, 'design')['events']
     assert len(events) == 1 and events[0]['body'] == '采购对象：显示器'
     assert events[0]['order'] is None and events[0]['recorded_at'] is None
