@@ -35,7 +35,7 @@ def test_cutover_failure_restore_and_postwrite_recovery(config, tmp_path):
         ProcurementStore(tmp_path / 'runtime.sqlite', model_review=True, postgres=config)
     with connect(config) as db:
         assert db.execute('SELECT count(*) FROM applications').fetchone()[0] == 1
-        db.execute('UPDATE procurement_schema_version SET version=3')
+        db.execute('UPDATE procurement_schema_version SET version=4')
     restored = tmp_path / 'restored.sqlite'
     with closing(sqlite3.connect(backup.as_uri() + '?mode=ro', uri=True)) as src:
         with closing(sqlite3.connect(restored)) as dst:

@@ -27,9 +27,9 @@ def test_single_owner_serial_changes_and_receive_while_owned(config, tmp_path):
     store = ProcurementStore(tmp_path / 'business.sqlite', model_review=True, postgres=config)
     inbox = DurableInbox(config, IMAP)
     inbox.put(mail('<first@test>'))
-    with consumer(store, STAFF) as worker:
+    with consumer(store, STAFF, retry_delay=0) as worker:
         with pytest.raises(ConsumerBusy):
-            with consumer(store, STAFF):
+            with consumer(store, STAFF, retry_delay=0):
                 pytest.fail('second consumer entered')
         # A separate OS process must also be rejected by the database session lock.
         import subprocess
@@ -83,7 +83,7 @@ def test_legacy_unscoped_source_requires_reconciliation(config, tmp_path):
     initial = mail('<legacy@test>')
     ident = store.intake(initial, STAFF)
     DurableInbox(config, IMAP).put(initial)
-    with consumer(store, STAFF) as worker:
+    with consumer(store, STAFF, retry_delay=0) as worker:
         with pytest.raises(ValueError, match='Legacy mail source'):
             worker.work_once()
     assert store.detail(ident, 'design')['version'] == 1
@@ -99,7 +99,7 @@ def test_business_failure_completion_atomic_retry(config, tmp_path):
     DurableInbox(config, IMAP).put(mail('<first@test>'))
     with connect(config) as db:
         db.execute("ALTER TABLE inbound_events ADD CONSTRAINT inject_end_failure CHECK (state <> 'succeeded')")
-    with consumer(store, STAFF) as worker:
+    with consumer(store, STAFF, retry_delay=0) as worker:
         with pytest.raises(CheckViolation):
             worker.work_once()
         with connect(config) as db:
@@ -123,14 +123,14 @@ def test_ambiguity_and_foreign_reply_do_not_update(config, tmp_path):
     for mid in ['<first@test>', '<second@test>']:
         inbox.put(mail(mid))
     inbox.put(mail('<ambiguous@test>', '席位数：8', '补充'))
-    with consumer(store, STAFF) as worker:
+    with consumer(store, STAFF, retry_delay=0) as worker:
         while worker.work_once():
             pass
     assert [store.detail(r['id'], 'design')['materials']['seats'] for r in store.inbox('design')] == [5, 5]
     assert len(store.pending_changes('design')) == 1
     ident = store.inbox('design')[0]['id']
     inbox.put(mail('<foreign@test>', '席位数：9', f'申请 #{ident}', sender='other@example.invalid'))
-    with consumer(store, STAFF) as worker:
+    with consumer(store, STAFF, retry_delay=0) as worker:
         assert worker.work_once()
     assert store.detail(ident, 'design')['materials']['seats'] == 5
     with closing(store.connect()) as db:
@@ -144,7 +144,7 @@ def test_receive_during_business_transaction_and_old_result(config, tmp_path, mo
     inbox.put(mail('<first@test>'))
     enqueue = store._enqueue_review
     called = []
-    with consumer(store, STAFF) as worker:
+    with consumer(store, STAFF, retry_delay=0) as worker:
         def receive_inside_transaction(db, ident):
             if not called:
                 called.append(True)
@@ -175,7 +175,7 @@ def test_supplement_failure_rolls_back_version_revisions_jobs(config, tmp_path):
     store = ProcurementStore(tmp_path / 'business.sqlite', model_review=True, postgres=config)
     inbox = DurableInbox(config, IMAP)
     inbox.put(mail('<first@test>'))
-    with consumer(store, STAFF) as worker:
+    with consumer(store, STAFF, retry_delay=0) as worker:
         assert worker.work_once()
         ident = store.inbox('design')[0]['id']
         inbox.put(mail('<eight@test>', '席位数：8', reply='<first@test>'))
@@ -204,7 +204,7 @@ def test_prepared_old_followup_cannot_be_claimed_after_consumer_update(config, t
     store = ProcurementStore(tmp_path / 'business.sqlite', model_review=False, postgres=config)
     inbox = DurableInbox(config, IMAP)
     inbox.put(mail('<first@test>', '采购对象：软件\n席位数：5'))
-    with consumer(store, STAFF) as worker:
+    with consumer(store, STAFF, retry_delay=0) as worker:
         assert worker.work_once()
         ident = store.inbox('design')[0]['id']
         draft = store.followups(ident, 'design', 100)[0]
