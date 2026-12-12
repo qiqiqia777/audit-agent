@@ -8,7 +8,7 @@
 
 | 环节 | 主线行为与限制 | 代码和现有测试 |
 |---|---|---|
-| 接收 | 三个业务入口通过 `PROCUREMENT_POSTGRES_CONFIG` 选库。收件另需 `--durable-ingress` 才先提交邮件和入站事件再推进游标。按邮箱、文件夹和 Message-ID 去重，缺失时用 UIDVALIDITY 与 UID。同键异文报冲突。 | [选库](../../email_agent/procurement_storage.py) · [收件](../../email_agent/procurement_ingress.py) · [PG 测试](../../evals/integration/test_procurement_ingress.py) |
+| 接收 | 收信、入站消费、审查 worker 和 Web 四个入口通过 `PROCUREMENT_POSTGRES_CONFIG` 选库，切换时核对四者使用同库同 schema。收件另需 `--durable-ingress` 才先提交邮件和入站事件再推进游标。按邮箱、文件夹和 Message-ID 去重，缺失时用 UIDVALIDITY 与 UID。同键异文报冲突。 | [选库](../../email_agent/procurement_storage.py) · [收件](../../email_agent/procurement_ingress.py) · [PG 测试](../../evals/integration/test_procurement_ingress.py) |
 | 事件消费 | 独占消费者串行领取，领取和业务提交各有事务。申请、补件、审查任务与事件成功同事务。失败按等待时间重试，耗尽转人工，授权重试须留人名和原因。已知独立邮件可顺序绕过待重试项，同申请保序，未知关联保守阻塞。 | [消费者](../../email_agent/procurement_consumer.py) · [重试](../../evals/integration/test_procurement_retry.py) · [长引用链](../../evals/integration/test_procurement_dependency_scan.py) |
 | 建单与分派 | 登记发件人、指定主题前缀、无引用和无申请编号才走直接建单。无前缀且无线索时，没有未决单会返回空，有未决单则列候选，即便只有一份也需分派。引用或编号需匹配发件人和部门。事件成功允许申请 ID 为空。 | [采购存储的 _intake](../../email_agent/procurement.py) · [分派测试](../../evals/integration/test_procurement_consumer.py) |
 | 记忆 | `review_snapshot` 在一致视图中读取申请，`project` 按业务表和索引还原问答。保留最近 20 条、首条、补件问题、关联回答和引用祖先。另有全部员工原文，20 条并非总长度上限。案例限本部门同类已办结的其他申请，最多十条。 | [会话组装](../../email_agent/procurement_conversation.py) · [快照测试](../../evals/integration/test_procurement_snapshot.py) |
@@ -35,6 +35,51 @@ Windows，Python 3.12.10，pytest 9.2.0。在基线源码目录执行以下命�
 ```sh
 python -B -m pytest -p no:cacheprovider -q evals/deterministic/test_procurement.py evals/deterministic/test_procurement_dependency_scan.py evals/deterministic/test_procurement_consumer_boundary.py evals/deterministic/test_procurement_postgres_config.py evals/deterministic/test_procurement_queue_metrics.py
 ```
+
+下面四组探测独立于上面的 42 项测试。在仓库根目录使用 Python 3.12 和项目开发依赖，PowerShell 标准输入采用 UTF-8。
+
+<details>
+<summary>展开四组离线探测的完整输入和命令</summary>
+
+```powershell
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+@"
+from minihermes.ops.procurement_evidence import verify_reference
+from email_agent.procurement import equipment_fields
+from evals.deterministic.test_procurement_model_review import BODY, MATERIALS, script
+from minihermes.ops.procurement_review import review_request
+from minihermes.ops.procurement import review_subscription
+print("首封来信字段", equipment_fields("设计组下个月想加三个账号"))
+for q in ["600 元是每席还是三个席位合计？", "报价是每席位价格，还是全部席位合计？"]:
+    for a in ["合计", "后者"]:
+        question = dict(source="followup_attempt:1", direction="outbound",
+                        state="sent", order=1, body=q)
+        reply = dict(source="mail:2", direction="inbound", state="received",
+                     order=2, body=a, reply_status="unique", reply_to=[question["source"]])
+        snapshot = dict(id=1, version=2, category="software", conversation=dict(
+            application_id=1, version=2, events=[question, reply]))
+        proof = dict(question_source=question["source"], reply_source=reply["source"],
+                     question_quote=q, reply_quote=a)
+        try:
+            print(q,a,verify_reference(snapshot,"price_basis","all_seats",proof)["resolved_value"])
+        except ValueError as e:
+            print(q,a,str(e))
+snapshot = dict(id=1, version=1, category="software", materials={},
+                confirmed_materials={}, sources=[BODY], cases=[])
+for i in range(2):
+    result = review_request(script(), "scripted", snapshot)
+    print(i+1, result["iterations"], [call["tool"] for call in result["trace"]],
+          result["review"]["estimated_total_cny"])
+for seats, basis in [(5,"per_seat"), (5,"all_seats"), (8,"per_seat"), (3,"all_seats")]:
+    spec = MATERIALS | dict(seats=seats, price_basis=basis)
+    if seats == 3:
+        spec.update(amount="600")
+        spec.pop("billing_period")
+    print(seats, basis, review_subscription(spec)["estimated_total_cny"])
+"@ | python -X utf8 -B -
+```
+
+</details>
 
 | 输入或断点 | 观察结果 | 边界 |
 |---|---|---|
@@ -67,6 +112,6 @@ node (Join-Path $probeDir.FullName 'procurement_durable_recovery.mjs')
 
 ### 证据缺口
 
-- [既有队列验收](../procurement-queue-final-verification.md) 的四个强杀点覆盖收件和业务提交前后。旧提交的真实模型与邮件结果有独立记录。本轮 Ubuntu 测试机 SSH 连接超时，未复跑 PostgreSQL 集成套件。
+- [既有队列验收](../procurement-queue-final-verification.md) 的四个强杀点覆盖收件和业务提交前后。旧提交的真实模型与邮件结果有独立记录。本轮 SSH 连接超时，重试时连接关闭，VMware 显示运行中的虚拟机为 0 台，未复跑 PostgreSQL 集成套件。
 - 本轮未连接真实模型或邮件服务，未做浏览器及人工验收。V1 运行库当前进程和投递状态未核实。
 - 2026-12-12 查阅 GitHub，[#53 会话](https://github.com/qiqiqia777/audit-agent/issues/53)、[#54 入站](https://github.com/qiqiqia777/audit-agent/issues/54) 已关闭。[#56 迁移](https://github.com/qiqiqia777/audit-agent/issues/56)、[#60 切换验收](https://github.com/qiqiqia777/audit-agent/issues/60) 仍打开，需补齐其原有验证记录。后续需求与 [#51 邮件来源](https://github.com/qiqiqia777/audit-agent/issues/51)、[#52 等待](https://github.com/qiqiqia777/audit-agent/issues/52)、[#55 意图](https://github.com/qiqiqia777/audit-agent/issues/55) 对照，复用已有验收条件。
