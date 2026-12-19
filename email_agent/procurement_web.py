@@ -261,6 +261,7 @@ def create_app(store, managers, deliver, wait_seconds=48 * 3600):
             {% if not r.decision and r.model_review.state in ['failed','completed'] %}<form method="post">
             <input type="hidden" name="csrf" value="{{session.csrf}}"><input type="hidden" name="version" value="{{r.version}}">
             <button name="recheck">重新审查当前材料</button></form>{% endif %}{% endif %}
+            {% for alert in r.wait_alerts %}<p>版本 {{alert.version}} 的等待任务需人工核对（{{alert.error}}）。请勿重复审批或发送。</p>{% endfor %}
             {% for old in r.expired_reviews %}
             <details><summary>旧建议已失效 · 输入版本 {{old.input_version}}</summary>
             执行标识 {{old.execution}} · 未写入申请 · 预计总额 {{old.review.estimated_total_cny or '待核实'}} 元

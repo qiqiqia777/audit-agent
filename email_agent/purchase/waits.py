@@ -50,13 +50,32 @@ def reconcile(store, directory, *, cut=""):
         if not row:
             return False
         result = json.loads(row["result"])
+        previous = row["result"]
+
+        def save():
+            nonlocal previous
+            encoded = json.dumps(result, ensure_ascii=False)
+            with db:
+                saved = db.execute(
+                    "UPDATE review_jobs SET result=? WHERE id=? AND state='completed' AND result=?",
+                    (encoded, row["id"], previous),
+                )
+                if saved.rowcount != 1:
+                    raise Interrupted("WaitChanged")
+            previous = encoded
+
+        def isolate(error):
+            wait.update(state="manual", error=error)
+            save()
+            return True
+
         execution = result["execution"]
         wait = result["wait"]
         if (
             not re.fullmatch("[a-f0-9]{32}", execution)
             or row["version"] != result["result_version"]
         ):
-            raise ValueError("InvalidWaitBinding")
+            return isolate("InvalidWaitBinding")
         key = digest(
             [
                 store.postgres.schema,
@@ -66,34 +85,48 @@ def reconcile(store, directory, *, cut=""):
                 wait["reason"],
             ]
         )
-        root = Path(directory).resolve()
-        root.mkdir(exist_ok=True, parents=True)
-        path = root / (execution + ".wait.sqlite")
+        path = Path(directory).resolve() / (execution + ".wait.sqlite")
+        location = digest(str(path))
+        if "location" not in wait:
+            if wait["state"] != "pending":
+                return isolate("UnboundHistory")
+            path.parent.mkdir(exist_ok=True, parents=True)
+            if path.exists() and path.stat().st_size:
+                return isolate("UnexpectedWaitHistory")
+            path.touch()
+            wait.update(location=location, binding=key)
+            save()
+        if wait["location"] != location or wait["binding"] != key:
+            return isolate("WaitBindingChanged")
+        if not path.is_file():
+            return isolate("WaitHistoryMissing")
         data = dict(path=str(path), binding=key)
         if wait["state"] == "sleeping":
-            if not path.is_file() or wait["binding"] != key:
-                raise Interrupted("WaitHistoryMissing")
             data["id"] = wait["task"]
-        event = next_event(row)
+        try:
+            event = next_event(row)
+        except ValueError:
+            return isolate("InvalidWaitSource")
         if event:
             data["event"] = event
-        receipt = invoke("wait.mts", data)
+        try:
+            receipt = invoke("wait.mts", data)
+        except Interrupted:
+            wait["failures"] = wait.get("failures", 0) + 1
+            if wait["failures"] >= 3:
+                return isolate("WaitRuntimeFailed")
+            save()
+            return True
         if cut == ("after_signal" if event else "after_park"):
             raise Interrupted(cut)
         if event:
             if receipt["outcome"] != {"status": "completed", "result": event}:
-                raise Interrupted("UnexpectedWake")
+                return isolate("UnexpectedWake")
             wait.update(state="completed", event=event, delivery=receipt["delivery"])
         else:
             if receipt["active"]:
-                raise Interrupted("StillActive")
+                return isolate("StillActive")
             wait.update(state="sleeping")
         wait.update(binding=key, task=receipt["id"])
-        with db:
-            saved = db.execute(
-                "UPDATE review_jobs SET result=? WHERE id=? AND state='completed' AND result=?",
-                (json.dumps(result, ensure_ascii=False), row["id"], row["result"]),
-            )
-            if saved.rowcount != 1:
-                raise Interrupted("WaitChanged")
+        save()
         return True

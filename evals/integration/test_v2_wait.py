@@ -196,3 +196,48 @@ def test_http_decision_wake(config, tmp_path, decision, early):
     assert row["decision"] == decision
     [notice] = row["notification_attempts"]
     assert notice["state"] == "sent"
+
+
+def test_missing_wait_does_not_block_other_applications(config, tmp_path):
+    from email_agent.purchase.waits import reconcile
+
+    store = ProcurementStore(
+        tmp_path / "unused.sqlite", postgres=config, model_review=True, v2_intake=True
+    )
+    a = store.intake(mail("<first@test>"), STAFF)
+    assert run_once(store, tmp_path)
+    assert reconcile(store, tmp_path)
+    [path] = tmp_path.glob("*.wait.sqlite")
+    path.rename(path.with_suffix(".unavailable"))
+    store.decide(a, "design", "boss", 2, "approved")
+    b = store.intake(mail("<second@test>"), STAFF)
+    assert reconcile(store, tmp_path)
+    failed = wait_state(store, a)
+    assert failed["state"] == "manual" and failed["error"] == "WaitHistoryMissing"
+    assert run_once(store, tmp_path)
+    assert reconcile(store, tmp_path)
+    store.decide(b, "design", "boss", 2, "rejected")
+    assert reconcile(store, tmp_path)
+    assert wait_state(store, b)["event"] == "rejected"
+    assert not reconcile(store, tmp_path)
+
+
+@pytest.mark.parametrize("early", [True, False])
+def test_restart_cannot_rebind_pending_wait(config, tmp_path, early):
+    from email_agent.purchase.waits import reconcile
+
+    store = ProcurementStore(
+        tmp_path / "unused.sqlite", postgres=config, model_review=True, v2_intake=True
+    )
+    ident = store.intake(mail("<moved@test>"), STAFF)
+    assert run_once(store, tmp_path)
+    if early:
+        store.decide(ident, "design", "boss", 2, "approved")
+    with pytest.raises(Interrupted):
+        reconcile(store, tmp_path, cut="after_signal" if early else "after_park")
+    assert reconcile(store, tmp_path / "wrong")
+    assert not (tmp_path / "wrong").exists()
+    assert wait_state(store, ident)["error"] == "WaitBindingChanged"
+    row = store.detail(ident, "design")
+    assert row["wait_alerts"] == [dict(version=2, error="WaitBindingChanged")]
+    assert len(row["notification_attempts"]) == int(early)

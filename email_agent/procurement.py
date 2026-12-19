@@ -881,6 +881,16 @@ class ProcurementStore:
             (application_id,),
         ).fetchone()
         result["model_review"] = dict(job) if job else None
+        result["wait_alerts"] = []
+        if self.postgres:
+            result["wait_alerts"] = [
+                dict(item) for item in db.execute(
+                    """SELECT version,result::jsonb->'wait'->>'error' AS error
+                       FROM review_jobs WHERE application_id=? AND state='completed'
+                       AND result::jsonb->'wait'->>'state'='manual' ORDER BY id""",
+                    (application_id,),
+                )
+            ]
         result["expired_reviews"] = []
         for expired in db.execute(
             "SELECT result FROM review_jobs WHERE application_id=? AND state='superseded' ORDER BY id",
