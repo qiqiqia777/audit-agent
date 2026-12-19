@@ -228,3 +228,32 @@ def test_superseded_subscription(config, tmp_path):
             json.loads(new["result"])["execution"],
         )
     )
+
+
+def test_resume_missing_policy(order, tmp_path):
+    from email_agent.durable.bridge import Interrupted
+    from email_agent.purchase.worker import run_once
+
+    store, ident = order
+    with pytest.raises(Interrupted):
+        run_once(store, tmp_path, scenario="skip_policy", cut="after_submission")
+    assert run_once(store, tmp_path, scenario="skip_policy")
+    assert store.detail(ident, "design")["model_review"]["error"] == "MissingReads"
+
+
+def test_resume_with_new_case(order, tmp_path):
+    from email_agent.durable.bridge import Interrupted
+    from email_agent.purchase.worker import run_once
+
+    store, ident = order
+    with pytest.raises(Interrupted):
+        run_once(store, tmp_path, cut="after_submission")
+    other = ProcurementStore(
+        tmp_path / "unused.sqlite", model_review=False, postgres=store.postgres
+    )
+    case = other.intake(mail("<case@example.invalid>", BODY, "设备采购申请"), STAFF)
+    other.decide(case, "design", "boss", 1, "approved")
+    assert run_once(store, tmp_path)
+    row = store.detail(ident, "design")
+    assert row["model_review"]["state"] == "completed"
+    assert row["review"]["execution_record"]["calls"] == 3

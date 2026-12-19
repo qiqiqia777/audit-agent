@@ -1,9 +1,10 @@
 """Static procurement extension. Only backend-derived facts are admissible."""
 
 import json
+import re
 from pathlib import Path
 
-from email_agent.purchase.facts import RULES, interpret, validate, scope_question
+from email_agent.purchase.facts import RULES, fresh, interpret, validate, scope_question
 
 POLICY = Path(__file__).resolve().parents[2] / "minihermes" / "ops" / "procurement_policy.json"
 READS = {
@@ -16,11 +17,31 @@ SUBMIT = "submit_review"
 
 def facts(snapshot):
     verified, proof = {}, {}
+    events = {e["source"]: e for e in snapshot.get("conversation", {}).get("events", [])}
     for mail in snapshot["mail_history"]:
         action = interpret(mail["body"], snapshot["category"])
+        if action.action == "scope" and mail.get("basis"):
+            answer = events.get("mail:" + mail["message_id"])
+            if not answer or answer["reply_status"] != "unique":
+                raise ValueError("MissingScopeReply")
+            question = events.get(answer["reply_to"][0])
+            if (
+                not question
+                or question["state"] != "sent"
+                or not question["source"].startswith("followup_attempt:")
+            ):
+                raise ValueError("MissingScopeQuestion")
+            verified["price_basis"] = mail["basis"]
+            proof["price_basis"] = question["body"] + "\n回复：" + answer["body"]
         for key, value in action.fields.items():
             verified[key] = value
             proof[key] = mail["body"]
+        text = fresh(mail["body"])
+        if re.search(r"前者|后者|按上次说的", text) or (
+            action.action == "clarify" and re.search(r"报价|每席|费用|元", text)
+        ):
+            verified.pop("price_basis", None)
+            proof.pop("price_basis", None)
     return verified, proof
 
 

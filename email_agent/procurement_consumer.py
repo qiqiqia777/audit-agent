@@ -51,6 +51,7 @@ class Consumer:
         self.store, self.db, self.staff = store, db, staff
         self.active = True
         self._processing = threading.Lock()
+        self._next_scan = 0
         self.max_attempts, self.retry_delay = max_attempts, retry_delay
         self.blocked = None
 
@@ -142,6 +143,14 @@ class Consumer:
             return ('new', row['source_key'])
         return None
 
+    def check_deadlines(self, now):
+        """The durable mailbox only enqueues. Scan waits even on an idle consumer."""
+        if not self.active:
+            raise ValueError("Consumer scope has ended")
+        if self.store.v2_intake and now >= self._next_scan:
+            self.store.materialize_due_followups(now)
+            self._next_scan = now + 1
+
     def work_once(self):
         if not self.active:
             raise ValueError('Consumer scope has ended')
@@ -210,6 +219,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Single serial PostgreSQL inbound business consumer')
     parser.add_argument('--env-file')
     parser.add_argument('--roster', type=Path, required=True)
+    parser.add_argument('--v2-intake', action='store_true', help='启用采购 V2 无前缀建单试验')
     parser.add_argument('--once', action='store_true')
     parser.add_argument('--max-attempts', type=int, default=3)
     parser.add_argument('--retry-delay', type=float, default=30)
@@ -223,6 +233,7 @@ def main(argv=None):
     directory = cfg.data_dir / 'procurement'
     directory.mkdir(parents=True, exist_ok=True)
     store = open_store(directory / 'applications.sqlite', model_review=True)
+    store.v2_intake = args.v2_intake
     with consumer(store, staff, max_attempts=args.max_attempts, retry_delay=args.retry_delay) as worker:
         if args.retry_event:
             worker.retry_manual(args.retry_event, args.actor, args.reason)
@@ -231,6 +242,8 @@ def main(argv=None):
         while True:
             try:
                 handled = worker.work_once()
+                if args.v2_intake:
+                    worker.check_deadlines(time.time())
             except Exception as exc:
                 if args.once:
                     raise

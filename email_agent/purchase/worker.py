@@ -9,6 +9,7 @@ import uuid
 
 from email_agent.durable.bridge import Interrupted, model_owner, invoke, digest
 from email_agent.procurement_storage import open_store
+from email_agent.purchase.facts import passive_reply
 from email_agent.purchase.review import contract, accept
 
 
@@ -64,9 +65,18 @@ def run_once(store, directory, *, budget=6, scenario="normal", cut=""):
             if work["stale"]:
                 spec = marker["contract"]
             else:
-                snapshot = store.review_snapshot(subject, work["department"])
+                snapshot = store.review_snapshot(
+                    subject, work["department"], omit_reply=passive_reply
+                )
                 if snapshot["version"] != job["version"] or snapshot["decision"]:
                     raise ValueError("SnapshotChanged")
+                frozen = marker.get("contract")
+                if frozen:
+                    # Ignore new cases, but never restore a case no longer authorized.
+                    cases = frozen["reads"]["search_cases"]
+                    if any(case not in snapshot["cases"] for case in cases):
+                        raise ValueError("CaseUnavailable")
+                    snapshot["cases"] = cases
                 spec = contract(snapshot, scenario)
             fingerprint = digest([spec, budget, str(path), execution])
             if "digest" in marker:

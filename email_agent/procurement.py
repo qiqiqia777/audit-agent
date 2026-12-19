@@ -13,6 +13,51 @@ from email_agent.events import Event, EventType
 from email_agent.procurement_conversation import record as record_conversation
 
 
+def _delivery_report(meta, sender):
+    mime = meta.get("content_type", "").partition(";")[0].strip().lower()
+    return (
+        mime in {"multipart/report", "message/delivery-status", "message/global-delivery-status"}
+        or sender.partition("@")[0] in {"mailer-daemon", "postmaster"}
+        or re.match(
+            r"(?i)^\s*(?:退信|邮件退回|投递失败|无法送达|undeliverable|undelivered mail returned to sender"
+            r"|delivery status notification|mail delivery failed)(?:$|[：: (（])",
+            meta.get("subject", ""),
+        )
+    )
+
+
+def _record_delivery_report(db, meta, source_key):
+    """Untrusted transport evidence only. Never infer delivery state or consume quoted text."""
+    mid = meta.get("message_id")
+    if not source_key and not mid and not meta.get("uid"):
+        return None
+    key = source_key or ("mid:" + mid if mid else "uid:" + str(meta["uid"]))
+    db.execute("BEGIN IMMEDIATE")
+    existing = db.execute(
+        "SELECT application_id FROM conversation_index WHERE source_type='delivery_report' AND source_key=?",
+        (key,),
+    ).fetchone()
+    if existing:
+        return existing[0]
+    reply = meta.get("in_reply_to", "").strip()
+    refs = set(meta.get("dsn_original_ids", []))
+    if reply:
+        refs.add(reply)
+    ref = refs.pop() if len(refs) == 1 else ""
+    ident = None
+    if re.fullmatch(r"<[^<>\s]+>", ref):
+        attempts = db.execute(
+            """SELECT f.application_id FROM followup_attempts t JOIN followups f
+               ON f.id=t.followup_id WHERE t.message_id=?
+               UNION ALL SELECT application_id FROM notification_attempts WHERE message_id=?""",
+            (ref, ref),
+        ).fetchall()
+        if len(attempts) == 1:
+            ident = attempts[0][0]
+    record_conversation(db, "delivery_report", key, ident, [ref] if ident else [])
+    return ident
+
+
 def equipment_fields(body: str) -> dict:
     """Read labelled lines from an employee's application email."""
     labels = {
@@ -73,7 +118,8 @@ def equipment_fields(body: str) -> dict:
 
 
 class ProcurementStore:
-    def __init__(self, path: Path, model_review=False, *, postgres=None):
+    def __init__(self, path: Path, model_review=False, *, postgres=None, v2_intake=False):
+        self.v2_intake = v2_intake
         self.model_review = model_review
         self.path = path
         self.postgres = postgres
@@ -256,6 +302,8 @@ class ProcurementStore:
         meta = event.metadata
         sender = parseaddr(meta.get("from", ""))[1].casefold()
         subject = meta.get("subject", "")
+        if self.v2_intake and _delivery_report(meta, sender):
+            return _record_delivery_report(db, meta, source_key)
         marker = meta.get("audit_message_id")
         if marker and meta.get("message_id"):
             outbound = db.execute(
@@ -325,6 +373,24 @@ class ProcurementStore:
         ).fetchone()
         if change:
             return change[0]
+        record_only = False
+        if self.v2_intake:
+            from email_agent.purchase.facts import passive_reply
+
+            automatic = (
+                meta.get("auto_submitted", "").partition(";")[0].strip().casefold()
+                in {"auto-replied", "auto-generated"}
+                or re.match(r"(?i)^\s*(?:自动回复|automatic reply|auto-reply|out of office)\s*[:：]", subject)
+            )
+            if automatic and not (refs or numbers):
+                return None
+            record_only = automatic or passive_reply(meta.get("email_thread", ""))
+        if self.v2_intake and not (category or refs or numbers):
+            from email_agent.purchase.facts import new_request
+
+            action = new_request(subject, meta.get("email_thread", ""))
+            if action:
+                category, materials = action.category, action.fields
         if category and not (refs or numbers):
             review = (review_subscription if category == "software" else review_equipment)(
                 materials
@@ -377,13 +443,25 @@ class ProcurementStore:
         candidates = sorted((numbers | matched) & owned) if numbers or refs else sorted(owned)
         if not candidates:
             return None
+        if self.v2_intake and not record_only:
+            from email_agent.purchase.facts import interpret, linked_scope
+
+            body = meta.get("email_thread", "")
+            if interpret(body).action == "scope":
+                basis = None
+                if len(candidates) == 1 and matched:
+                    basis = linked_scope(db, candidates[0], key, body, direct_refs)
+                record_only = basis is None
+                if basis:
+                    materials = {"price_basis": basis}
         db.execute(
             "INSERT INTO incoming_changes(mail_key,sender,department,patch,candidates,applied_to,body) VALUES(?,?,?,?,?,NULL,?)",
             (
                 key,
                 sender,
                 department,
-                json.dumps(materials),
+                # NULL means audit only. An empty object still requires review.
+                None if record_only else json.dumps(materials),
                 json.dumps(candidates),
                 meta.get("email_thread", ""),
             ),
@@ -411,6 +489,10 @@ class ProcurementStore:
             raise LookupError("未找到候选申请")
         if change["applied_to"] or row["decision"]:
             raise ValueError("补件已分配或申请已办结")
+        db.execute("UPDATE incoming_changes SET applied_to=? WHERE mail_key=?", (ident, key))
+        record_conversation(db, 'mail', key, ident)
+        if change["patch"] is None:
+            return
         db.execute(
             "UPDATE followups SET state='cancelled' WHERE application_id=? AND state='draft'",
             (ident,),
@@ -432,8 +514,6 @@ class ProcurementStore:
                 "UPDATE applications SET materials=?, review=?, version=version+1 WHERE id=?",
                 (json.dumps(fields), json.dumps(review), ident),
             )
-        db.execute("UPDATE incoming_changes SET applied_to=? WHERE mail_key=?", (ident, key))
-        record_conversation(db, 'mail', key, ident)
         if fields == json.loads(row["materials"]):
             db.execute(
                 "INSERT INTO revisions VALUES(?,?,?,?)",
@@ -703,7 +783,7 @@ class ProcurementStore:
         with closing(self.connect()) as db:
             return self._detail(db, application_id, department)
 
-    def _detail(self, db, application_id, department):
+    def _detail(self, db, application_id, department, *, recorded=None):
         row = db.execute(
             "SELECT * FROM applications WHERE id=? AND department=?",
             (application_id, department),
@@ -736,13 +816,17 @@ class ProcurementStore:
             if original
             else []
         )
-        received.extend(
-            dict(r)
-            for r in db.execute(
-                "SELECT mail_key AS message_id,body FROM incoming_changes WHERE applied_to=? ORDER BY rowid",
-                (application_id,),
-            )
-        )
+        for change in db.execute(
+            "SELECT mail_key,body,patch FROM incoming_changes WHERE applied_to=? ORDER BY rowid",
+            (application_id,),
+        ):
+            if recorded is not None and change["patch"] is None:
+                recorded.add("mail:" + change["mail_key"])
+                continue
+            mail = {"message_id": change["mail_key"], "body": change["body"]}
+            if recorded is not None:
+                mail["basis"] = json.loads(change["patch"]).get("price_basis")
+            received.append(mail)
         result = dict(row)
         for key in ("materials", "review"):
             result[key] = json.loads(result[key])
@@ -912,7 +996,7 @@ class ProcurementStore:
             return {"skip": True}
         return {"job": dict(job), "snapshot": snapshot}
 
-    def review_snapshot(self, application_id: int, department: str) -> dict:
+    def review_snapshot(self, application_id: int, department: str, *, omit_reply=None) -> dict:
         """One authorized database view; close it before any model/network call."""
         from email_agent.procurement_conversation import context, project
 
@@ -921,8 +1005,23 @@ class ProcurementStore:
                 db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             else:
                 db.execute("BEGIN")
-            snapshot = self._detail(db, application_id, department)
-            snapshot["conversation"] = context(project(db, application_id, department))
+            recorded = set()
+            snapshot = self._detail(db, application_id, department, recorded=recorded)
+            view = project(db, application_id, department)
+            if recorded:
+                view["events"] = [
+                    event for event in view["events"] if event["source"] not in recorded
+                ]
+            if omit_reply:
+                # Filter before truncation so acknowledgements cannot evict evidence
+                # or change the digest of an execution awaiting recovery.
+                view["events"] = [
+                    event for event in view["events"]
+                    if event["direction"] != "inbound"
+                    or event["source"] == f"mail:{snapshot['inbound_key']}"
+                    or not omit_reply(event["body"])
+                ]
+            snapshot["conversation"] = context(view)
             snapshot["sources"] = [entry["body"] for entry in snapshot["mail_history"]]
         from minihermes.ops.procurement import review_equipment, review_subscription
 
