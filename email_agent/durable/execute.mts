@@ -1,5 +1,5 @@
 // One admitted execution per process. Only the caller can commit business effects.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -41,6 +41,16 @@ function respond({ messages }) {
     if (input.historyOnly) throw Error("Expired execution");
     if (calls() >= budget) process.exit(72);
     log.run("model");
+    if (cut === "hold_model" && calls() === 1) {
+        // Deterministic interleaving for the offline PostgreSQL concurrency test.
+        const barrier = new Int32Array(new SharedArrayBuffer(4));
+        const deadline = Date.now() + 35000;
+        writeFileSync(path + ".blocked", "");
+        while (!existsSync(path + ".release")) {
+            if (Date.now() > deadline) throw Error("Test barrier expired");
+            Atomics.wait(barrier, 0, 0, 25);
+        }
+    }
     const done = new Set(messages.filter(m => m.role === "toolResult").map(m => m.toolName));
     if (done.has(contract.submit)) return fauxAssistantMessage("提议已提交，等待后端核验。");
     const missing = contract.script.reads.filter(name => !done.has(name));

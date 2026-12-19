@@ -1085,8 +1085,13 @@ class ProcurementStore:
                 state = "failed"
             else:
                 state = "completed"
+                if claim:
+                    reason = "materials" if result["review"]["questions"] else "manager"
+                    result["wait"] = {"state": "pending", "reason": reason}
                 if json.loads(row["review"]).get("withdrawal_requested"):
                     result["review"]["withdrawal_requested"] = True
+                    if claim:
+                        result["wait"]["reason"] = "manager"
                 db.execute(
                     "INSERT INTO revisions VALUES(?,?,?,?)",
                     (row["id"], row["version"], row["materials"], row["review"]),

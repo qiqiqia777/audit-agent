@@ -35,3 +35,12 @@ Windows Python 和 Node 22.20.0 经临时 SSH 转发访问 Ubuntu PostgreSQL。�
 - test_recheck_keeps_withdrawal_on_http_page 在重审提交后直接 POST 批准，返回 409，无决定、无发送。复审修复后离线 gate 418 通过、11 跳过，Ruff 通过。test_v2_intake.py 和 test_v2_scope.py 的 PostgreSQL 集成复测 2 项通过。
 - V2-09 使用 wait_probe.mts 做隔离实验。原生 defineTask 提交 sleeping，进程退出后通过另一进程的 Signal 恢复，重复投递返回 closed。测试信号只在实验 SQLite 中传递等待原因，无法批准、补件或发信。尚未把等待任务 ID 持久绑定到申请和版本，未实现 PG 事务发件箱或全部模型入口串行性证明。
 - python -m pytest -q evals/integration/test_v2_wait.py 通过 2 项。两种等待原因分别为 materials 和 manager，等待进程退出后，另一份设备申请通过真实 PG 和脚本模型得到 2400.00 元，再启动新进程唤醒测试任务。
+
+## V2-09 与 V2-10 业务绑定增量
+
+基线 f06c9b8。原 wait_probe.mts 已由 wait.mts 替换。以下在 Windows 客户端、真实 Node/pi、Ubuntu PostgreSQL 随机测试 schema 运行。合成入站与脚本模型，HTTP 使用 Flask 测试客户端与模拟发送。分组执行 evals/integration/test_v2_wait.py 共 5 项通过。
+
+- test_business_wait 两项。A 审查完成后分别等待补件或决定，补件草稿不启动等待。登记回执丢失后重开，B 仍可完成审查。收到不唤醒，补件升版或负责人决定唤醒 A。丢失唤醒回执后重复投递返回 closed，与首次任务 ID 和预期结果一致。审批仅一份通知，补件仅更新 A 的材料。
+- test_mail_queues_during_model_call 一项。脚本模型首次调用阻塞时，B 和 A 两次更正入队。此时一项 running、三项 pending，第二个工作目录启动的审查者被会话锁拒绝。释放后 A 原执行完成 3 次调用并留痕为失效。版本材料依次为 5、8、6、6 席，最后一次是对 6 席的审核写回。未验证真实模型、锁连接断开、意图和摘要的模型并发上限。
+- test_http_decision_wake 两项。登录后跨部门返回 404，旧版本和重复请求返回 409。审批或驳回仅一条决定、一份通知、一次模拟投递。批准前错误绑定信号被拒绝。驳回先于等待登记仍能补送。未做浏览器或真实邮件验收。
+- 离线 gate 425 通过、11 跳过，judge 未运行。Ruff、运行时技能校验通过。等待任务只负责持久化休眠和确认事件，后续动作仍由既有业务事务入队。详见[详细设计](procurement-v2-design.md)。

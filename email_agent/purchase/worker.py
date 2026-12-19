@@ -11,6 +11,7 @@ from email_agent.durable.bridge import Interrupted, model_owner, invoke, digest
 from email_agent.procurement_storage import open_store
 from email_agent.purchase.facts import passive_reply
 from email_agent.purchase.review import contract, accept
+from email_agent.purchase.waits import reconcile
 
 
 def claim(store):
@@ -140,9 +141,10 @@ def main():
         parser.error("V2 requires PostgreSQL")
     while True:
         processed = run_once(store, root / "durable", budget=args.budget)
+        advanced = reconcile(store, root / "durable")
         if args.once:
             return
-        if not processed:
+        if not processed and not advanced:
             time.sleep(1)
 
 
