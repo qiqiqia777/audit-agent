@@ -40,6 +40,14 @@ TRAILING_QUERY = re.compile(r"[，,。；;\n]" + STATUS_QUESTION.pattern + r"\Z"
 LEADING_QUERY = re.compile(STATUS_QUESTION.pattern + r"(?:[，,；;\n]|(?<=[。！!？?]))")
 
 
+def denied_amount(text):
+    return bool(
+        re.search(r"不是|并非|不再是", text)
+        and re.search(r"[0-9]+(?:\.[0-9]+)?\s*元", text)
+        and not re.search(r"[?？]|吗", text)
+    )
+
+
 def interpret(body, category=None):
     text = fresh(body)
     query = bool(re.search("审批到哪|进度|审批结果", text))
@@ -57,7 +65,9 @@ def interpret(body, category=None):
 
     if re.fullmatch(r"(?:合计|全部席位|每席)[。！!]*", text):
         return unchanged("scope")
-    if re.search(r"不是|并非|不再是|[?？]|吗", text) and re.search(r"报价|每席|费用|元", text):
+    if re.search(r"[?？]|吗|能否|可否", text):
+        return unchanged("clarify")
+    if re.search(r"不是|并非|不再是", text) and re.search(r"报价|每席|费用|元", text):
         return unchanged("clarify")
     if re.search("取消|撤回", re.sub(r"(?:不用|无需|不要|不必|不)(?:再)?(?:取消|撤回)", "", text)):
         return unchanged("withdraw")

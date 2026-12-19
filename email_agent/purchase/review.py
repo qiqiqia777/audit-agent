@@ -4,7 +4,14 @@ import json
 import re
 from pathlib import Path
 
-from email_agent.purchase.facts import RULES, fresh, interpret, validate, scope_question
+from email_agent.purchase.facts import (
+    RULES,
+    denied_amount,
+    fresh,
+    interpret,
+    validate,
+    scope_question,
+)
 
 POLICY = Path(__file__).resolve().parents[2] / "minihermes" / "ops" / "procurement_policy.json"
 READS = {
@@ -37,6 +44,9 @@ def facts(snapshot):
             verified[key] = value
             proof[key] = mail["body"]
         text = fresh(mail["body"])
+        if denied_amount(text):
+            verified.pop("amount", None)
+            proof.pop("amount", None)
         if re.search(r"前者|后者|按上次说的", text) or (
             action.action == "clarify" and re.search(r"报价|每席|费用|元", text)
         ):

@@ -392,6 +392,9 @@ class ProcurementStore:
             if action:
                 category, materials = action.category, action.fields
         if category and not (refs or numbers):
+            if self.v2_intake:
+                from email_agent.purchase.facts import interpret
+                materials = interpret(meta.get("email_thread", ""), category).fields
             review = (review_subscription if category == "software" else review_equipment)(
                 materials
             )
@@ -454,6 +457,9 @@ class ProcurementStore:
                 record_only = basis is None
                 if basis:
                     materials = {"price_basis": basis}
+            else:
+                # Defer interpretation until assignment establishes the category.
+                materials = {"_v2_reply": True}
         db.execute(
             "INSERT INTO incoming_changes(mail_key,sender,department,patch,candidates,applied_to,body) VALUES(?,?,?,?,?,NULL,?)",
             (
@@ -493,6 +499,24 @@ class ProcurementStore:
         record_conversation(db, 'mail', key, ident)
         if change["patch"] is None:
             return
+        patch = json.loads(change["patch"])
+        previous = json.loads(row["review"])
+        withdrawal = previous.get("withdrawal_requested", False)
+        fields = json.loads(row["materials"])
+        if patch.pop("_v2_reply", False):
+            from email_agent.purchase.facts import denied_amount, fresh, interpret
+
+            action = interpret(change["body"], row["category"])
+            if denied_amount(fresh(change["body"])):
+                fields.pop("amount", None)
+                fields.pop("price_basis", None)
+            elif action.action == "withdraw":
+                withdrawal = True
+            elif action.action != "update":
+                db.execute("UPDATE incoming_changes SET patch=NULL WHERE mail_key=?", (key,))
+                return
+            patch = action.fields
+            db.execute("UPDATE incoming_changes SET patch=? WHERE mail_key=?", (json.dumps(patch), key))
         db.execute(
             "UPDATE followups SET state='cancelled' WHERE application_id=? AND state='draft'",
             (ident,),
@@ -501,11 +525,13 @@ class ProcurementStore:
             "UPDATE followups SET closed_at=CURRENT_TIMESTAMP WHERE application_id=? AND closed_at IS NULL",
             (ident,),
         )
-        fields = json.loads(row["materials"]) | json.loads(change["patch"])
-        if fields != json.loads(row["materials"]):
+        fields.update(patch)
+        if fields != json.loads(row["materials"]) or withdrawal:
             review = (review_subscription if row["category"] == "software" else review_equipment)(
                 fields
             )
+            if withdrawal:
+                review["withdrawal_requested"] = True
             db.execute(
                 "INSERT INTO revisions VALUES(?,?,?,?)",
                 (ident, row["version"], row["materials"], row["review"]),
@@ -514,7 +540,7 @@ class ProcurementStore:
                 "UPDATE applications SET materials=?, review=?, version=version+1 WHERE id=?",
                 (json.dumps(fields), json.dumps(review), ident),
             )
-        if fields == json.loads(row["materials"]):
+        else:
             db.execute(
                 "INSERT INTO revisions VALUES(?,?,?,?)",
                 (ident, row["version"], row["materials"], row["review"]),
@@ -545,7 +571,7 @@ class ProcurementStore:
                     (ident, row["version"]),
                 ).fetchone()
             )
-            if questions and not row["decision"] and model_ready:
+            if questions and not row["decision"] and model_ready and not json.loads(row["review"]).get("withdrawal_requested"):
                 request_text = (
                     f"请补充采购申请 #{ident}（{json.loads(row['materials']).get('item') or '采购事项'}）的材料："
                     + " ".join(q["question"] for q in questions)
@@ -917,6 +943,8 @@ class ProcurementStore:
                 ).fetchone()
                 if not job or job["state"] != "completed":
                     raise ValueError("本版本的模型审查尚未完成，请先核对审查结果")
+            if decision == "approved" and json.loads(row["review"]).get("withdrawal_requested"):
+                raise ValueError("申请人请求撤回，请负责人核对")
             if decision == "approved" and json.loads(row["review"])["status"] != "ready_for_review":
                 raise ValueError("材料尚待补齐")
             db.execute(
@@ -1057,6 +1085,8 @@ class ProcurementStore:
                 state = "failed"
             else:
                 state = "completed"
+                if json.loads(row["review"]).get("withdrawal_requested"):
+                    result["review"]["withdrawal_requested"] = True
                 db.execute(
                     "INSERT INTO revisions VALUES(?,?,?,?)",
                     (row["id"], row["version"], row["materials"], row["review"]),
