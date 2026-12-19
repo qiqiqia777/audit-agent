@@ -77,9 +77,9 @@ def main():
     store = open_store(directory / "applications.sqlite", model_review=True)
     with worker_lock(directory / "review-worker.lock"):
         with closing(store.connect()) as db, db:
-            db.execute("UPDATE review_jobs SET state='pending' WHERE state='running'")
+            db.execute("UPDATE review_jobs SET state='pending' WHERE state='running' AND result IS NULL")
             if args.retry_failed:
-                db.execute("UPDATE review_jobs SET state='pending',error=NULL WHERE state='failed'")
+                db.execute("UPDATE review_jobs SET state='pending',error=NULL WHERE state='failed' AND result IS NULL")
         while True:
             processed = work_once(
                 store, client, settings.model, max_iterations=settings.max_iterations

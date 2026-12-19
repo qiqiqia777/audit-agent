@@ -261,6 +261,13 @@ def create_app(store, managers, deliver, wait_seconds=48 * 3600):
             {% if not r.decision and r.model_review.state in ['failed','completed'] %}<form method="post">
             <input type="hidden" name="csrf" value="{{session.csrf}}"><input type="hidden" name="version" value="{{r.version}}">
             <button name="recheck">重新审查当前材料</button></form>{% endif %}{% endif %}
+            {% for old in r.expired_reviews %}
+            <details><summary>旧建议已失效 · 输入版本 {{old.input_version}}</summary>
+            执行标识 {{old.execution}} · 未写入申请 · 预计总额 {{old.review.estimated_total_cny or '待核实'}} 元
+            <p>{{old.review.model_summary}}</p></details>{% endfor %}
+            {% if r.review.execution_record %}{% set run=r.review.execution_record %}
+            <p>离线脚本审查 · 执行标识 {{run.execution}} · 输入版本 {{run.input_version}} · 结果版本 {{run.result_version}} · 模型请求 {{run.calls}} 次</p>
+            <p>工具顺序 {{run.tools|join(' → ')}}</p>{% endif %}
             {% if r.review.model_summary %}<h2>模型审查建议</h2><p>{{r.review.model_summary}}</p>
             {% for field,quote in r.review.evidence.items() %}<p>{{labels.get(field,field)}}原文依据：{{quote}}</p>{% endfor %}{% endif %}
             <p>预计总额 {{r.review.estimated_total_cny or '待核实'}} 元</p><h2>{{r.review.policy_version}}</h2>

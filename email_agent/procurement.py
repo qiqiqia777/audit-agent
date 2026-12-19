@@ -771,6 +771,14 @@ class ProcurementStore:
             (application_id,),
         ).fetchone()
         result["model_review"] = dict(job) if job else None
+        result["expired_reviews"] = []
+        for expired in db.execute(
+            "SELECT result FROM review_jobs WHERE application_id=? AND state='superseded' ORDER BY id",
+            (application_id,),
+        ):
+            record = json.loads(expired["result"] or "{}")
+            if record.get("execution") and record.get("review"):
+                result["expired_reviews"].append(record)
         result["notification_attempts"] = [
             dict(r)
             for r in db.execute(
@@ -929,19 +937,23 @@ class ProcurementStore:
             snapshot["confirmed_materials"].pop("price_basis", None)
         return snapshot
 
-    def finish_review(self, job, result=None, error=None):
+    def finish_review(self, job, result=None, error=None, *, claim=None):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             active = db.execute(
-                "SELECT 1 FROM review_jobs WHERE id=? AND state='running'", (job["id"],)
+                "SELECT result FROM review_jobs WHERE id=? AND application_id=? AND version=? AND state='running'",
+                (job["id"], job["application_id"], job["version"]),
             ).fetchone()
-            if not active:
+            if not active or active["result"] != claim:
                 return
             row = db.execute(
                 "SELECT * FROM applications WHERE id=?", (job["application_id"],)
             ).fetchone()
             if row["version"] != job["version"] or row["decision"]:
                 state = "superseded"
+                if result and claim:
+                    result["result_version"] = None
+                    result["review"]["execution_record"]["result_version"] = None
             elif error:
                 state = "failed"
             else:
@@ -963,7 +975,7 @@ class ProcurementStore:
                 "UPDATE review_jobs SET state=?,result=?,error=? WHERE id=? AND state='running'",
                 (
                     state,
-                    json.dumps(result, ensure_ascii=False) if result else None,
+                    json.dumps(result, ensure_ascii=False) if result else claim,
                     error,
                     job["id"],
                 ),
