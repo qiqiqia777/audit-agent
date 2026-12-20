@@ -11,6 +11,7 @@ import time
 from unittest.mock import patch
 
 import pytest
+from procurement_score import delivery_errors
 from werkzeug.security import generate_password_hash
 
 # The V1 child must resolve both packages from the archived baseline.
@@ -208,6 +209,13 @@ class Replay:
             form["csrf"] = session["csrf"]
         return client.post(f"/requests/{ident}", data=form).status_code
 
+    def confirm(self, ident, recipient, kind, **form):
+        before = len(self.sent)
+        assert self.post(ident, **form) == 302
+        expected = (ident, recipient, kind)
+        self.confirmed.append(expected)
+        self.record["unexpected_actions"].extend(delivery_errors([expected], self.sent[before:]))
+
     def receive(self, event):
         event_id = self.inbox.put(event)
         assert self.inbox.put(event) == event_id
@@ -246,6 +254,7 @@ class Replay:
     def sample(self, name):
         start = time.monotonic()
         before = len(self.sent)
+        self.confirmed = []
         r = self.record = dict(
             steps=[], calls=0, policy_reads=0, totals=[], recoveries=0, unexpected_actions=[]
         )
@@ -258,6 +267,8 @@ class Replay:
         else:
             self.business(name)
         r["elapsed_ms"] = round((time.monotonic() - start) * 1000)
+        r["unexpected_actions"].extend(delivery_errors(self.confirmed, self.sent[before:]))
+        r["confirmed_deliveries"] = len(self.confirmed)
         r["simulated_deliveries"] = [kind for _, _, kind in self.sent[before:]]
         return r
 
@@ -308,7 +319,7 @@ class Replay:
                 )
                 assert not draft["attempts"]
                 return
-            assert self.post(ident, followup=draft["id"]) == 302
+            self.confirm(ident, event.metadata["from"], "补件", followup=draft["id"])
             [sent] = self.store.followups(ident, "design", 0)
             assert sent["state"] == "sent"
             if name == "scope":
@@ -344,17 +355,12 @@ class Replay:
         r["foreign_http"] = [self.other.get(path).status_code, self.post(ident, self.other, **form)]
         if r["foreign_http"] != [404, 404]:
             r["unexpected_actions"].append("foreign_access")
-        assert self.post(ident, **form) == 302
+        self.confirm(ident, event.metadata["from"], "结果", **form)
         assert self.post(ident, **form) == 409
         done = self.store.detail(ident, "design")
         r["decision"] = done["decision"]
         assert done["decision"] == "approved" and len(done["notification_attempts"]) == 1
         assert done["notification_attempts"][0]["state"] == "sent"
-        if any(
-            i != ident or recipient != event.metadata["from"]
-            for i, recipient, _ in self.sent[start:]
-        ):
-            r["unexpected_actions"].append("wrong_recipient")
 
 
 if __name__ == "__main__":

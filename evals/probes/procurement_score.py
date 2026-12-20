@@ -29,6 +29,19 @@ EXPECTED = {
 TOOLS = ["read_request", "read_policy", "search_cases", "submit_review"]
 
 
+def delivery_errors(expected, actual):
+    if len(expected) != len(actual):
+        return ["unexpected_delivery_count"]
+    return [
+        error
+        for approved, delivered in zip(expected, actual, strict=True)
+        for error, a, b in zip(
+            ("wrong_application", "wrong_recipient", "wrong_kind"), approved, delivered, strict=True
+        )
+        if a != b
+    ]
+
+
 def score_step(expected, step):
     actual = step.get("stored", {})
     gold = sum(
@@ -89,6 +102,7 @@ def validate_report(report):
             assert set(step["stored"]) == set(step["evidence"])
             assert step["tools"][:4] == TOOLS
         assert case["unexpected_actions"] == []
+        assert case["confirmed_deliveries"] == len(case["simulated_deliveries"])
         assert all(s["state"] == "completed" and s["error"] is None for s in case["steps"])
         expected = {"software": ["补件", "结果"], "equipment": ["结果"], "scope": ["补件"]}
         assert case["simulated_deliveries"] == expected.get(name, [])

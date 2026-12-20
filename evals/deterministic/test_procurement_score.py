@@ -53,3 +53,15 @@ def test_archived_results_have_complete_observations():
         report = json.loads((directory / f"{version}.json").read_text(encoding="utf8"))
         assert report["version"] == version
         validate_report(report)
+
+
+def test_short_reply_cannot_hide_wrong_recipient():
+    from evals.probes.procurement_score import delivery_errors
+
+    expected = [(3, "fictional@example.invalid", "补件")]
+    assert delivery_errors(expected, expected) == []
+    assert delivery_errors(expected, [(3, "other@example.invalid", "补件")]) == ["wrong_recipient"]
+    assert delivery_errors(expected, [(4, "fictional@example.invalid", "补件")]) == [
+        "wrong_application"
+    ]
+    assert delivery_errors([], expected) == ["unexpected_delivery_count"]

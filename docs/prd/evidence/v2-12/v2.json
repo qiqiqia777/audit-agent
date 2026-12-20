@@ -26,7 +26,7 @@
           "version": 2,
           "state": "completed",
           "error": null,
-          "elapsed_ms": 5328
+          "elapsed_ms": 5375
         }
       ],
       "calls": 3,
@@ -45,7 +45,8 @@
         "billing_period",
         "price_basis"
       ],
-      "elapsed_ms": 11297,
+      "elapsed_ms": 11641,
+      "confirmed_deliveries": 0,
       "simulated_deliveries": []
     },
     "scope": {
@@ -74,7 +75,7 @@
           "version": 2,
           "state": "completed",
           "error": null,
-          "elapsed_ms": 4625
+          "elapsed_ms": 5203
         },
         {
           "proposal": {
@@ -103,7 +104,7 @@
           "version": 4,
           "state": "completed",
           "error": null,
-          "elapsed_ms": 4422
+          "elapsed_ms": 5344
         }
       ],
       "calls": 6,
@@ -124,7 +125,8 @@
       ],
       "question": "请补充采购申请 #2（采购事项）的材料：请补充采购对象。 请补充业务用途。 请提供正整数订阅月数。 请提供计费周期（月、季度或年）。 600 元是每席还是三个席位合计？",
       "basis": "all_seats",
-      "elapsed_ms": 19953,
+      "elapsed_ms": 24375,
+      "confirmed_deliveries": 1,
       "simulated_deliveries": [
         "补件"
       ]
@@ -167,7 +169,7 @@
           "version": 2,
           "state": "completed",
           "error": null,
-          "elapsed_ms": 4640
+          "elapsed_ms": 5156
         }
       ],
       "calls": 3,
@@ -183,7 +185,8 @@
         404
       ],
       "decision": "approved",
-      "elapsed_ms": 14625,
+      "elapsed_ms": 17906,
+      "confirmed_deliveries": 1,
       "simulated_deliveries": [
         "结果"
       ]
@@ -226,7 +229,7 @@
           "version": 2,
           "state": "completed",
           "error": null,
-          "elapsed_ms": 4687
+          "elapsed_ms": 5125
         },
         {
           "proposal": {
@@ -267,7 +270,7 @@
           "version": 4,
           "state": "completed",
           "error": null,
-          "elapsed_ms": 3938
+          "elapsed_ms": 5359
         },
         {
           "proposal": {
@@ -308,7 +311,7 @@
           "version": 6,
           "state": "completed",
           "error": null,
-          "elapsed_ms": 4203
+          "elapsed_ms": 5344
         }
       ],
       "calls": 9,
@@ -330,7 +333,8 @@
         404
       ],
       "decision": "approved",
-      "elapsed_ms": 37734,
+      "elapsed_ms": 46344,
+      "confirmed_deliveries": 2,
       "simulated_deliveries": [
         "补件",
         "结果"
@@ -377,7 +381,7 @@
           "version": 2,
           "state": "completed",
           "error": null,
-          "elapsed_ms": 9109
+          "elapsed_ms": 10015
         }
       ],
       "calls": 4,
@@ -389,7 +393,8 @@
       "unexpected_actions": [],
       "created": true,
       "suggestions": 1,
-      "elapsed_ms": 12688,
+      "elapsed_ms": 14296,
+      "confirmed_deliveries": 0,
       "simulated_deliveries": []
     },
     "chain28": {
@@ -402,7 +407,8 @@
       "boundary": "QueueDB",
       "independent_claimed": true,
       "blocked_thread_unchanged": true,
-      "elapsed_ms": 15,
+      "elapsed_ms": 16,
+      "confirmed_deliveries": 0,
       "simulated_deliveries": []
     },
     "chain1100": {
@@ -416,6 +422,7 @@
       "independent_claimed": true,
       "blocked_thread_unchanged": true,
       "elapsed_ms": 63,
+      "confirmed_deliveries": 0,
       "simulated_deliveries": []
     }
   },
