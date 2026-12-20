@@ -1,0 +1,55 @@
+"""V2-12 scoring must count missing or rejected observations."""
+
+from evals.probes.procurement_score import score_step, scores
+
+
+def test_missing_does_not_disappear_from_denominator():
+    result = scores({"cases": {}})
+    assert result["fields"][0] == 0 and result["fields"][1] > 0
+    assert result["linked_scope"] == [0, 1] and result["unprefixed"] == [0, 1]
+    assert result["tools"] == [0, 8]
+
+
+def test_rejected_proposal_does_not_count_as_verified_scope():
+    report = {
+        "cases": {
+            "scope": {
+                "steps": [
+                    {},
+                    {
+                        "proposal": {"price_basis": "all_seats"},
+                        "stored": {"price_basis": "all_seats"},
+                        "state": "failed",
+                    },
+                ]
+            }
+        }
+    }
+    assert scores(report)["linked_scope"] == [0, 1]
+
+
+def test_incorrect_types_fabricated_fields_and_missing_reads():
+    step = dict(stored={"seats": True, "months": 1}, state="completed", tools=["submit_review"])
+    assert score_step({"seats": 1}, step) == (0, 2, 0)
+
+
+def test_completed_review_needs_matching_linked_evidence():
+    step = dict(stored={"price_basis": "all_seats"}, state="completed", evidence={})
+    report = {
+        "cases": {"scope": {"question": "600 元是每席还是三个席位合计？", "steps": [{}, step]}}
+    }
+    assert scores(report)["linked_scope"] == [0, 1]
+    step["evidence"]["price_basis"] = "600 元是每席还是三个席位合计？\n回复：合计"
+    assert scores(report)["linked_scope"] == [1, 1]
+
+
+def test_archived_results_have_complete_observations():
+    import json
+    from pathlib import Path
+    from evals.probes.procurement_score import validate_report
+
+    directory = Path(__file__).resolve().parents[2] / "docs/prd/evidence/v2-12"
+    for version in ("v1", "v2"):
+        report = json.loads((directory / f"{version}.json").read_text(encoding="utf8"))
+        assert report["version"] == version
+        validate_report(report)

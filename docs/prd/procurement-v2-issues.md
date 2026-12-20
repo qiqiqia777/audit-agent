@@ -40,4 +40,4 @@
 - [#53](https://github.com/qiqiqia777/audit-agent/issues/53) 的会话关联和 [#54](https://github.com/qiqiqia777/audit-agent/issues/54) 的持久入站可直接复用。V2-06 和 V2-09 验证新执行器接入后的增量行为。
 - [#55](https://github.com/qiqiqia777/audit-agent/issues/55) 对应 04、07、09，[#52](https://github.com/qiqiqia777/audit-agent/issues/52) 对应 07、08。先核对原票证据，避免重复实现分类与补件判断。[#51](https://github.com/qiqiqia777/audit-agent/issues/51) 继续跟踪完整 MIME、HTML、附件来源和读取限制。
 - [#56](https://github.com/qiqiqia777/audit-agent/issues/56) 和 [#60](https://github.com/qiqiqia777/audit-agent/issues/60) 对应原 PostgreSQL 迁移验收，V2-13 只验证新执行器的交接和增量保护。
-- 01–03 已完成脚本模型的业务接入和主要断点复演。04–11 在隔离环境分项验证，详见 [P2 证据和剩余风险](procurement-v2-evidence.md) 与 [P3 设计草案](procurement-v2-design.md)。真实服务、浏览器、人工验收、上线和合并仍未完成。
+- 01–03 已完成脚本模型的业务接入和主要断点复演。04–11 在隔离环境分项验证，详见 [P2 证据和剩余风险](procurement-v2-evidence.md) 与 [P3 设计草案](procurement-v2-design.md)。[12 固定样本对照](procurement-v2-comparison.md)已完成离线部分。真实服务、浏览器、人工验收、上线和合并仍未完成。
