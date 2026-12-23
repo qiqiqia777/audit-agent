@@ -1,5 +1,7 @@
 # 软件报价与旧标签页：浏览器验收
 
+> 历史记录。V1 模型、软件和表达验收脚本均已停用，原样本保存在本目录 legacy-*-v1.md。当前入口见 [本地演示](procurement-local-demo.md)。
+
 2026-11-15，Refs [#16](https://github.com/qiqiqia777/audit-agent/issues/16)、父 #3。
 早期阶段交付浏览器操作与截图。后续用户页面 QA、金额核验修复及真实模型表达补证见末节；历史失败保留。
 

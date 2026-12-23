@@ -8,6 +8,7 @@ from email_agent.events import Event, EventType
 from email_agent.procurement import ProcurementStore
 from email_agent.procurement_ingress import DurableInbox
 from email_agent.procurement_postgres import connect
+from evals.legacy_review import claim_fixture
 from evals.integration.test_procurement_postgres import config as config
 from evals.deterministic.test_imap_poller import IMAP
 
@@ -157,10 +158,10 @@ def test_receive_during_business_transaction_and_old_result(config, tmp_path, mo
             return enqueue(db, ident)
         monkeypatch.setattr(store, '_enqueue_review', receive_inside_transaction)
         assert worker.work_once()
-        old = store.claim_review()
+        old = claim_fixture(store)
         assert worker.work_once()
         store.finish_review(old['job'], {'materials': old['snapshot']['materials'],
-                                        'review': old['snapshot']['review']})
+                                        'review': old['snapshot']['review']}, claim=old['marker'])
     ident = store.inbox('design')[0]['id']
     assert store.detail(ident, 'design')['materials']['seats'] == 8
     with closing(store.connect()) as db:

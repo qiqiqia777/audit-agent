@@ -1,0 +1,5 @@
+[
+  ["请采购 Figma，给五位设计师使用，订六个月，每人每月七十元。","create_request",{"item":"Figma","seats":5,"months":6,"amount":"70","price_basis":"per_seat","billing_period":"monthly"}],
+  ["需要两台扫描仪，单价八百元，用于整理档案。","create_request",{"item":"扫描仪","quantity":2,"amount":"800","price_basis":"unit"}],
+  ["这笔费用是全部席位的合计。","answer_question",{"price_basis":"all_seats"}]
+]

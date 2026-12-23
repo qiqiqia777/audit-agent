@@ -1,5 +1,6 @@
 """Run the same offline experiment against two distinct Python source trees."""
 
+import hashlib
 import io
 import json
 import os
@@ -40,8 +41,55 @@ def verify_inputs():
     )
 
 
+SNAPSHOT = Path(__file__).with_name("procurement_inputs.json")
+SCOPE = [
+    *INPUTS,
+    "evals/__init__.py",
+    "evals/probes/procurement_compare.py",
+    "evals/probes/procurement_score.py",
+    "evals/integration/test_procurement_postgres.py",
+    "evals/integration/test_v2_compare.py",
+]
+
+
+def fingerprint(root, paths):
+    result = {}
+    for name in sorted(paths):
+        path = root / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Missing or linked input: {name}")
+        data = path.read_bytes().replace(b"\r\n", b"\n")
+        result[name] = hashlib.sha256(data).hexdigest()
+    return result
+
+
+def current_inputs():
+    if subprocess.check_output(
+        ["git", "ls-files", "--others", "--exclude-standard", "--", *SCOPE], cwd=ROOT
+    ):
+        raise ValueError("Untracked comparison input")
+    paths = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--", *SCOPE],
+        cwd=ROOT,
+    ).decode().split("\0")
+    return fingerprint(ROOT, filter(None, paths))
+
+
+def verify_snapshot(expected):
+    actual = current_inputs()
+    changed = sorted(k for k in actual.keys() | expected.keys() if actual.get(k) != expected.get(k))
+    if changed:
+        raise ValueError(f"Comparison input drift: {changed}")
+    return hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest()
+
+
 @pytest.mark.parametrize("version", ["v1", "v2"])
 def test_procurement_comparison(version, config, tmp_path):
+    snapshot = os.getenv("PROCUREMENT_COMPARE_SNAPSHOT")
+    if snapshot is not None:
+        expected = json.loads(SNAPSHOT.read_text(encoding="utf8"))
+        if verify_snapshot(expected) != snapshot:
+            raise ValueError("Incorrect comparison snapshot ID")
     source = ROOT
     if version == "v1":
         source = tmp_path / "baseline"
@@ -50,7 +98,7 @@ def test_procurement_comparison(version, config, tmp_path):
         )
         with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
             archive.extractall(source)
-    else:
+    elif snapshot is None:
         verify_inputs()
     env = {
         **os.environ,
@@ -74,12 +122,17 @@ def test_procurement_comparison(version, config, tmp_path):
         timeout=600,
     )
     report = json.loads(output.read_text(encoding="utf8"))
-    if version == "v2":
+    if snapshot is not None:
+        verify_snapshot(expected)
+        report["snapshot"] = snapshot
+    elif version == "v2":
         verify_inputs()
-    report["source"] = BASE if version == "v1" else V2
+    report["source"] = BASE if version == "v1" else (f"sha256:{snapshot}" if snapshot else V2)
     validate_report(report)
     if directory := os.getenv("PROCUREMENT_COMPARE_REPORT_DIR"):
         dest = Path(directory)
+        if snapshot:
+            dest = dest / snapshot
         dest.mkdir(parents=True, exist_ok=True)
         (dest / f"{version}.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf8"

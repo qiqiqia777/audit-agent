@@ -99,7 +99,15 @@ def create_app(store, managers, deliver, wait_seconds=48 * 3600):
         rows = store.inbox(managers[session["manager"]]["department"])
         return page(
             "部门采购申请",
-            """<ul>{% for r in rows %}<li>
+            """{% for task in manual %}<form method="post" action="/resolve-intake">
+            <h2>受理待核对{% if task.ident %} · 申请 #{{task.ident}}{% endif %}</h2>
+            <p>{{task.error}} · {{task.body}}</p>
+            <input type="hidden" name="csrf" value="{{session.csrf}}">
+            <input type="hidden" name="event" value="{{task.event_id}}">
+            <input type="hidden" name="attempts" value="{{task.attempts}}">
+            <label>核对依据 <input name="reason" required></label>
+            <button>已核对，不更改材料并解除本次等待</button></form>{% endfor %}
+            <ul>{% for r in rows %}<li>
             <a href="{{url_for('detail', ident=r.id)}}">申请 #{{r.id}}</a> · {{r.sender}} ·
             {{decisions.get(r.decision,'待审批')}} {{states.get(r.notification_status,'')}}</li>
             {% else %}<li>暂无申请</li>{% endfor %}</ul>{% for change in changes %}<form method="post" action="/assign">
@@ -108,8 +116,19 @@ def create_app(store, managers, deliver, wait_seconds=48 * 3600):
             {% for id in change.candidates %}<p><a href="{{url_for('detail',ident=id)}}">查看候选申请 #{{id}}</a>
             <button name="ident" value="{{id}}">归入申请 #{{id}}</button></p>{% endfor %}</form>{% endfor %}""",
             rows=rows,
+            manual=store.pending_intake(managers[session["manager"]]["department"]),
             changes=store.pending_changes(managers[session["manager"]]["department"]),
         )
+
+    @app.post("/resolve-intake")
+    def resolve_intake():
+        manager = session["manager"]
+        try:
+            store.resolve_intake(managers[manager]["department"], manager, request.form["event"],
+                                 int(request.form["attempts"]), request.form["reason"])
+        except ValueError:
+            abort(409)
+        return redirect(url_for("inbox"))
 
     @app.post("/assign")
     def assign():
@@ -266,9 +285,10 @@ def create_app(store, managers, deliver, wait_seconds=48 * 3600):
             <details><summary>旧建议已失效 · 输入版本 {{old.input_version}}</summary>
             执行标识 {{old.execution}} · 未写入申请 · 预计总额 {{old.review.estimated_total_cny or '待核实'}} 元
             <p>{{old.review.model_summary}}</p></details>{% endfor %}
+            {% if r.intake_pending %}<p>有来信正在受理或待人工核对，暂停批准。</p>{% endif %}
             {% if r.review.withdrawal_requested %}<p>申请人请求撤回，请负责人核对，暂停批准。</p>{% endif %}
             {% if r.review.execution_record %}{% set run=r.review.execution_record %}
-            <p>离线脚本审查 · 执行标识 {{run.execution}} · 输入版本 {{run.input_version}} · 结果版本 {{run.result_version}} · 模型请求 {{run.calls}} 次</p>
+            <p>{% if run.model %}模型审查 {{run.model}}{% else %}离线脚本审查{% endif %} · 执行标识 {{run.execution}} · 输入版本 {{run.input_version}} · 结果版本 {{run.result_version}} · 模型请求 {{run.calls}} 次</p>
             <p>工具顺序 {{run.tools|join(' → ')}}</p>{% endif %}
             {% if r.review.model_summary %}<h2>模型审查建议</h2><p>{{r.review.model_summary}}</p>
             {% for field,quote in r.review.evidence.items() %}<p>{{labels.get(field,field)}}原文依据：{{quote}}</p>{% endfor %}{% endif %}
@@ -308,7 +328,7 @@ def create_app(store, managers, deliver, wait_seconds=48 * 3600):
             {% else %}{% for choice,body in previews.items() %}<form method="post">
             <p>发给 {{r.sender}}：{{body}}</p><input type="hidden" name="csrf" value="{{session.csrf}}">
             <input type="hidden" name="version" value="{{r.version}}"><button name="decision" value="{{choice}}"
-            {% if (choice=='approved' and (r.review.questions or r.review.withdrawal_requested)) or (r.model_review and r.model_review.state!='completed') %}disabled{% endif %}>{{decisions[choice]}}并通知</button>
+            {% if (choice=='approved' and (r.review.questions or r.review.withdrawal_requested or r.intake_pending)) or (r.model_review and r.model_review.state!='completed') %}disabled{% endif %}>{{decisions[choice]}}并通知</button>
             </form>{% endfor %}{% endif %}
             <h2>材料版本历史</h2>{% for v in r.versions %}<details><summary>版本 {{v.version}} · 预计总额 {{v.review.estimated_total_cny or '待核实'}} 元</summary>
             <dl>{% for field,value in v.materials.items() %}<dt>{{labels.get(field,field)}}</dt><dd>{{value}}</dd>{% endfor %}</dl>

@@ -117,6 +117,20 @@ def equipment_fields(body: str) -> dict:
     return fields
 
 
+def review_marker(raw, version):
+    try:
+        marker = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        marker = None
+    if (
+        not isinstance(marker, dict) or marker.get("executor") != "pi"
+        or marker.get("input_version") != version
+        or not all(isinstance(marker.get(k), str) and marker[k].strip() for k in ("execution", "owner"))
+    ):
+        raise ValueError("Invalid V2 review claim")
+    return marker
+
+
 class ProcurementStore:
     def __init__(self, path: Path, model_review=False, *, postgres=None, v2_intake=False):
         self.v2_intake = v2_intake
@@ -504,10 +518,20 @@ class ProcurementStore:
         withdrawal = previous.get("withdrawal_requested", False)
         fields = json.loads(row["materials"])
         if patch.pop("_v2_reply", False):
-            from email_agent.purchase.facts import denied_amount, fresh, interpret
+            from email_agent.purchase.facts import QUOTE_FIELDS, denied_amount, fresh, interpret, stale_quote_fields
 
             action = interpret(change["body"], row["category"])
-            if denied_amount(fresh(change["body"])):
+            if row["category"] == "software" and "amount" in action.fields:
+                from email_agent.purchase.facts import replies_to_superseded_quote
+
+                if replies_to_superseded_quote(db, ident, key, fields):
+                    # Keep the entire stale reply in the audit trail only.
+                    db.execute("UPDATE incoming_changes SET patch=NULL WHERE mail_key=?", (key,))
+                    return
+            if action.quote_conflict:
+                for field in QUOTE_FIELDS:
+                    fields.pop(field, None)
+            elif denied_amount(fresh(change["body"])):
                 fields.pop("amount", None)
                 fields.pop("price_basis", None)
             elif action.action == "withdraw":
@@ -516,7 +540,22 @@ class ProcurementStore:
                 db.execute("UPDATE incoming_changes SET patch=NULL WHERE mail_key=?", (key,))
                 return
             patch = action.fields
+            for field in stale_quote_fields(fields, patch):
+                fields.pop(field, None)
             db.execute("UPDATE incoming_changes SET patch=? WHERE mail_key=?", (json.dumps(patch), key))
+        fields.update(patch)
+        review = previous
+        if fields != json.loads(row["materials"]) or withdrawal:
+            review = (review_subscription if row["category"] == "software" else review_equipment)(
+                fields
+            )
+            if withdrawal:
+                review["withdrawal_requested"] = True
+        self.revise(db, row, fields, review)
+
+    def revise(self, db, row, fields, review):
+        """Close obsolete waits and enqueue one review in the caller's transaction."""
+        ident = row["id"]
         db.execute(
             "UPDATE followups SET state='cancelled' WHERE application_id=? AND state='draft'",
             (ident,),
@@ -525,27 +564,14 @@ class ProcurementStore:
             "UPDATE followups SET closed_at=CURRENT_TIMESTAMP WHERE application_id=? AND closed_at IS NULL",
             (ident,),
         )
-        fields.update(patch)
-        if fields != json.loads(row["materials"]) or withdrawal:
-            review = (review_subscription if row["category"] == "software" else review_equipment)(
-                fields
-            )
-            if withdrawal:
-                review["withdrawal_requested"] = True
-            db.execute(
-                "INSERT INTO revisions VALUES(?,?,?,?)",
-                (ident, row["version"], row["materials"], row["review"]),
-            )
-            db.execute(
-                "UPDATE applications SET materials=?, review=?, version=version+1 WHERE id=?",
-                (json.dumps(fields), json.dumps(review), ident),
-            )
-        else:
-            db.execute(
-                "INSERT INTO revisions VALUES(?,?,?,?)",
-                (ident, row["version"], row["materials"], row["review"]),
-            )
-            db.execute("UPDATE applications SET version=version+1 WHERE id=?", (ident,))
+        db.execute(
+            "INSERT INTO revisions VALUES(?,?,?,?)",
+            (ident, row["version"], row["materials"], row["review"]),
+        )
+        db.execute(
+            "UPDATE applications SET materials=?, review=?, version=version+1 WHERE id=?",
+            (json.dumps(fields), json.dumps(review), ident),
+        )
         self._enqueue_review(db, ident)
 
     def assign_change(self, key, ident, department):
@@ -788,6 +814,38 @@ class ProcurementStore:
                 ),
             )
 
+    def pending_intake(self, department):
+        if not self.postgres:
+            return []
+        with closing(self.connect()) as db:
+            rows = db.execute("""
+                SELECT e.event_id,e.attempts,e.application_id,e.error,m.payload
+                FROM inbound_events e JOIN inbound_mail m USING(source_key)
+                WHERE e.state='manual' AND e.intake_record::jsonb->>'department'=?
+                ORDER BY e.id""", (department,)).fetchall()
+            return [dict(event_id=row["event_id"], attempts=row["attempts"],
+                         ident=row["application_id"], error=row["error"],
+                         body=json.loads(row["payload"])["metadata"].get("email_thread", ""))
+                    for row in rows]
+
+    def resolve_intake(self, department, manager, event_id, attempts, reason):
+        """Explicitly acknowledge manual intake without accepting any model fields."""
+        if not self.postgres or not manager or not reason.strip():
+            raise ValueError("请说明人工核对依据")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            done = db.execute("""
+                UPDATE inbound_events SET state='succeeded',
+                    completed_at=extract(epoch FROM clock_timestamp())
+                WHERE event_id=? AND attempts=? AND state='manual'
+                AND intake_record::jsonb->>'department'=?""",
+                (event_id, attempts, department))
+            if done.rowcount != 1:
+                raise ValueError("受理事项已变化或无权处理")
+            db.execute("""INSERT INTO inbound_resolutions(event_id,actor,reason,previous_attempts)
+                       VALUES(?,?,?,?)""",
+                       (event_id, manager, "核对后不改材料：" + reason.strip(), attempts))
+
     def pending_changes(self, department):
         with closing(self.connect()) as db:
             return [
@@ -881,8 +939,12 @@ class ProcurementStore:
             (application_id,),
         ).fetchone()
         result["model_review"] = dict(job) if job else None
+        result["intake_pending"] = False
         result["wait_alerts"] = []
         if self.postgres:
+            from email_agent.purchase.receive import intake_pending
+
+            result["intake_pending"] = intake_pending(db, row)
             result["wait_alerts"] = [
                 dict(item) for item in db.execute(
                     """SELECT version,result::jsonb->'wait'->>'error' AS error
@@ -953,6 +1015,27 @@ class ProcurementStore:
                 ).fetchone()
                 if not job or job["state"] != "completed":
                     raise ValueError("本版本的模型审查尚未完成，请先核对审查结果")
+            if decision == "approved" and self.postgres:
+                from email_agent.purchase.receive import intake_pending
+
+                # Serialize the last check and decision with DurableInbox.put().
+                db.execute(
+                    "SELECT pg_advisory_xact_lock(hashtext(current_database()),hashtext(?))",
+                    ("ingress:" + self.postgres.schema,),
+                )
+                if intake_pending(db, row):
+                    raise ValueError("有来信正在受理或待人工核对，请暂缓批准")
+            if decision == "approved" and json.loads(row["review"]).get("execution_record"):
+                # Older V2 reviews may already contain a mixed quote. Recheck the
+                # actual price sources before accepting an outstanding decision.
+                from email_agent.purchase.facts import conflicting_quote, fresh
+
+                evidence = json.loads(row["review"]).get("evidence", {})
+                if any(
+                    conflicting_quote(fresh(evidence.get(key, "")))
+                    for key in ("amount", "billing_period")
+                ):
+                    raise ValueError("材料中的报价冲突，请重新审查并核实")
             if decision == "approved" and json.loads(row["review"]).get("withdrawal_requested"):
                 raise ValueError("申请人请求撤回，请负责人核对")
             if decision == "approved" and json.loads(row["review"])["status"] != "ready_for_review":
@@ -1013,27 +1096,6 @@ class ProcurementStore:
             db.execute("UPDATE applications SET version=version+1 WHERE id=?", (ident,))
             self._enqueue_review(db, ident)
 
-    def claim_review(self):
-        with closing(self.connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            job = db.execute(
-                "SELECT * FROM review_jobs WHERE state='pending' ORDER BY id LIMIT 1"
-            ).fetchone()
-            if not job:
-                return None
-            db.execute("UPDATE review_jobs SET state='running' WHERE id=?", (job["id"],))
-            row = db.execute(
-                "SELECT * FROM applications WHERE id=?", (job["application_id"],)
-            ).fetchone()
-            if row["version"] != job["version"] or row["decision"]:
-                db.execute("UPDATE review_jobs SET state='superseded' WHERE id=?", (job["id"],))
-                return {"skip": True}
-        snapshot = self.review_snapshot(row["id"], row["department"])
-        if snapshot["version"] != job["version"]:
-            self.finish_review(dict(job), error="SnapshotVersionChanged")
-            return {"skip": True}
-        return {"job": dict(job), "snapshot": snapshot}
-
     def review_snapshot(self, application_id: int, department: str, *, omit_reply=None) -> dict:
         """One authorized database view; close it before any model/network call."""
         from email_agent.procurement_conversation import context, project
@@ -1074,33 +1136,45 @@ class ProcurementStore:
             snapshot["confirmed_materials"].pop("price_basis", None)
         return snapshot
 
-    def finish_review(self, job, result=None, error=None, *, claim=None):
+    def finish_review(self, job, result=None, error=None, *, claim):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             active = db.execute(
                 "SELECT result FROM review_jobs WHERE id=? AND application_id=? AND version=? AND state='running'",
                 (job["id"], job["application_id"], job["version"]),
             ).fetchone()
-            if not active or active["result"] != claim:
+            if not active:
                 return
+            marker = review_marker(claim, job["version"])
+            if active["result"] != claim:
+                return
+            # Historical scripted comparisons have no durable execution or wait.
+            durable = result is not None and ("execution" in result or "contract" in marker)
+            if durable and result.get("execution") != marker["execution"]:
+                raise ValueError("Mismatched review execution")
             row = db.execute(
                 "SELECT * FROM applications WHERE id=?", (job["application_id"],)
             ).fetchone()
             if row["version"] != job["version"] or row["decision"]:
                 state = "superseded"
-                if result and claim:
+                if durable:
                     result["result_version"] = None
                     result["review"]["execution_record"]["result_version"] = None
             elif error:
                 state = "failed"
             else:
                 state = "completed"
-                if claim:
+                if durable:
                     reason = "materials" if result["review"]["questions"] else "manager"
                     result["wait"] = {"state": "pending", "reason": reason}
-                if json.loads(row["review"]).get("withdrawal_requested"):
+                prior = json.loads(row["review"])
+                if prior.get("intake"):
+                    if result["materials"] != json.loads(row["materials"]):
+                        raise ValueError("IntakeMaterialsChanged")
+                    result["review"]["intake"] = prior["intake"]
+                if prior.get("withdrawal_requested"):
                     result["review"]["withdrawal_requested"] = True
-                    if claim:
+                    if durable:
                         result["wait"]["reason"] = "manager"
                 db.execute(
                     "INSERT INTO revisions VALUES(?,?,?,?)",

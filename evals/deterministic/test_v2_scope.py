@@ -2,6 +2,7 @@
 
 from email_agent.procurement import ProcurementStore
 from email_agent.purchase.review import facts
+from evals.legacy_review import claim_fixture
 from evals.integration.test_procurement_consumer import STAFF, mail
 
 
@@ -25,12 +26,12 @@ def test_scope_uses_one_open_attempt_and_survives_truncation(tmp_path):
     for label in ("a", "b"):
         ident = store.intake(mail(f"<{label}@test>", "席位数：3\n报价：600元"), STAFF)
         ids.append(ident)
-        work = store.claim_review()
+        work = claim_fixture(store)
         spec = contract(work["snapshot"])
         results = [dict(name=k, value=v) for k, v in spec["reads"].items()]
         results.append(dict(name=spec["submit"], value=spec["script"]["proposal"]))
-        receipt = dict(execution=label, calls=3, attempts=[], results=results)
-        store.finish_review(work["job"], accept(spec, receipt, label, 6))
+        receipt = dict(execution=work["binding"]["execution"], calls=3, attempts=[], results=results)
+        store.finish_review(work["job"], accept(spec, receipt, receipt["execution"], 6), claim=work["marker"])
         [draft] = store.followups(ident, "design", 0)
         sent.append(store.claim_followup(ident, "design", draft["id"]))
         store.finish_followup(draft["id"], "sent", 100, 172800)

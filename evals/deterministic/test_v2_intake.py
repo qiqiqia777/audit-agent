@@ -250,6 +250,7 @@ def test_denied_price_cannot_be_restored_by_basis(tmp_path):
 
 
 def test_recheck_keeps_withdrawal_on_http_page(tmp_path):
+    from evals.legacy_review import claim_fixture
     from email_agent.procurement import ProcurementStore
     from email_agent.procurement_web import create_app
     from werkzeug.security import generate_password_hash
@@ -258,12 +259,13 @@ def test_recheck_keeps_withdrawal_on_http_page(tmp_path):
     store = ProcurementStore(tmp_path / "hold.sqlite", v2_intake=True, model_review=True)
     ident = store.intake(mail("<first@test>"), STAFF)
     store.intake(mail("<hold@test>", "这笔先取消", "回复", reply="<first@test>"), STAFF)
-    assert store.claim_review()["skip"]
-    job = store.claim_review()["job"]
+    assert claim_fixture(store)["skip"]
+    work = claim_fixture(store)
     row = store.detail(ident, "design")
     proposal = row["review"].copy()
     proposal.pop("withdrawal_requested")
-    store.finish_review(job, dict(materials=row["materials"], review=proposal))
+    store.finish_review(work["job"], dict(materials=row["materials"], review=proposal),
+                        claim=work["marker"])
     sent = []
     client = create_app(
         store,
@@ -282,3 +284,22 @@ def test_recheck_keeps_withdrawal_on_http_page(tmp_path):
         form = dict(csrf=session["csrf"], decision="approved", version=row["version"] + 1)
     assert client.post(path, data=form).status_code == 409
     assert not sent and store.detail(ident, "design")["decision"] is None
+
+
+def test_subscription_item_from_explicit_request():
+    from email_agent.purchase.facts import interpret
+
+    sentence = "申请订阅设计软件用于出图，需要5个席位，订阅12个月，每席位每月120元。"
+    action = interpret(sentence, "software")
+    assert action.fields["item"] == "设计软件"
+    assert action.fields["purpose"] == "出图"
+    assert action.fields["amount"] == "120"
+    assert interpret("申请订阅建模软件用于制图").fields["item"] == "建模软件"
+    for body in (
+        "不申请订阅设计软件用于出图",
+        "申请订阅设计软件或绘图软件用于出图",
+        "申请订阅设计软件用于出图，产品是其他软件",
+        "申请订阅设计软件用于出图，申请订阅建模软件用于制图",
+        "申请订阅设计软件用于出图吗？",
+    ):
+        assert "item" not in interpret(body, "software").fields

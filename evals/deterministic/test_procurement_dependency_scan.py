@@ -24,6 +24,8 @@ def thread_rows(length, all_references):
     rows.append({'id': length + 1, 'application_id': None, 'source_key': 'scope:mid:<independent@test>',
                  'event_id': 'independent', 'payload': json.dumps(Event(EventType.EMAIL_INBOUND, meta['subject'], meta).to_dict()),
                  'state': 'pending', 'attempts': 0, 'next_attempt_at': None})
+    for row in rows:
+        row['intake_record'] = None
     return rows
 
 

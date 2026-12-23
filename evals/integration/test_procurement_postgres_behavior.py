@@ -112,7 +112,7 @@ def test_business_timestamps_keep_sqlite_utc_seconds(tmp_path):
 
 def test_model_and_delivery_release_database_transaction(tmp_path):
     from evals.deterministic.test_procurement_model_review import new_application, script
-    from email_agent.procurement_worker import work_once
+    from evals.legacy_review import work_once
     from email_agent.procurement_postgres import connect
     store, ident, _ = new_application(tmp_path)
 

@@ -4,7 +4,7 @@ import pytest
 
 from email_agent.procurement import ProcurementStore
 from email_agent.procurement_mailbox import ProcurementInbox
-from email_agent.procurement_worker import work_once
+from evals.legacy_review import claim_fixture, work_once
 from evals.deterministic.test_procurement_conversation import mail
 from evals.helpers import ScriptedClient, response, text_block, tool_block
 
@@ -140,13 +140,13 @@ def test_reference_ambiguity_clarifies_and_stale_result_cannot_save(tmp_path):
     from minihermes.ops.procurement_review import review_request
     store, inbox, ident, question = sent_question(tmp_path)
     answer(inbox, ident, question, '按上次说的')  # No previous employee selection.
-    work = store.claim_review()
+    work = claim_fixture(store)
     # Omit the ambiguous field instead of turning a system question into a fact.
     result = review_request(client_for(MATERIALS, {k: BODY for k in MATERIALS}),
                             'scripted', work['snapshot'])
     assert any(q['field'] == 'price_basis' for q in result['review']['questions'])
     answer(inbox, ident, question, '后者', '<newer@test>')
-    store.finish_review(work['job'], result)
+    store.finish_review(work['job'], result, claim=work['marker'])
     assert 'price_basis' not in store.detail(ident, 'design')['materials']
     with closing(store.connect()) as db:
         assert db.execute('SELECT state FROM review_jobs WHERE id=?', (work['job']['id'],)).fetchone()[0] == 'superseded'

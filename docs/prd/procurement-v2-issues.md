@@ -40,4 +40,8 @@
 - [#53](https://github.com/qiqiqia777/audit-agent/issues/53) 的会话关联和 [#54](https://github.com/qiqiqia777/audit-agent/issues/54) 的持久入站可直接复用。V2-06 和 V2-09 验证新执行器接入后的增量行为。
 - [#55](https://github.com/qiqiqia777/audit-agent/issues/55) 对应 04、07、09，[#52](https://github.com/qiqiqia777/audit-agent/issues/52) 对应 07、08。先核对原票证据，避免重复实现分类与补件判断。[#51](https://github.com/qiqiqia777/audit-agent/issues/51) 继续跟踪完整 MIME、HTML、附件来源和读取限制。
 - [#56](https://github.com/qiqiqia777/audit-agent/issues/56) 和 [#60](https://github.com/qiqiqia777/audit-agent/issues/60) 对应原 PostgreSQL 迁移验收，V2-13 只验证新执行器的交接和增量保护。
-- 01–03 已完成脚本模型的业务接入和主要断点复演。04–11 在隔离环境分项验证，详见 [P2 证据和剩余风险](procurement-v2-evidence.md) 与 [P3 设计草案](procurement-v2-design.md)。[12 固定样本对照](procurement-v2-comparison.md)已完成脚本模型对照和 V2 自动化浏览器补验。真实服务、人工验收、上线和合并仍未完成。
+- 01–03 已完成脚本模型的业务接入和主要断点复演。04–11 在隔离环境分项验证，详见 [P2 证据和剩余风险](procurement-v2-evidence.md) 与 [P3 设计草案](procurement-v2-design.md)。[12 固定样本对照](procurement-v2-comparison.md)已完成脚本模型对照、05 双版本真实邮件联测及 06 V2 真实补件联测。报价相关四文件已对齐 Ubuntu 隔离副本并复测。已收到负责人演练反馈并核对模拟批准结果，V2-12 收尾。V2-13 首次交接与中断恢复演练通过，仍需补齐历史会话、游标、序列与完整逐字段对账。未上线或合并。
+
+- 2026-12-21 复验更新（取代上一条 V2-13 待办）。R8 在旧执行器受控退出前提下通过 Ubuntu 隔离交接，含缺失索引、游标、14 表快照、9 个序列及中断增量恢复。见验收证据末节。接续 V2-14 与最终回归。
+- 2026-12-21 V2-14 静态 IT 样例通过，公共文件无改动。Windows 546 通过、11 跳过，Ubuntu 分组 30、9、1、137 通过。最终回归待授权传输四个缺失测试，自动化暂停。见[验收记录末节](procurement-v2-evidence.md)。
+- 2026-12-21 最终状态（取代上条待办）。四文件获授权并核验，Ubuntu 补测 21 项全通过。V2-14 和计划内分组回归完成，自动化保持暂停。详见[最终验收报告](procurement-v2-evidence.md#2026-12-21-最终验收报告--v2-14-和计划内分组回归完成)。

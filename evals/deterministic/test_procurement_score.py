@@ -65,3 +65,44 @@ def test_short_reply_cannot_hide_wrong_recipient():
         "wrong_application"
     ]
     assert delivery_errors([], expected) == ["unexpected_delivery_count"]
+
+
+def test_original_scenario_regressions_fail_even_with_correct_field_scores():
+    import json
+    from pathlib import Path
+
+    import pytest
+
+    from evals.probes.procurement_score import validate_report
+
+    archive = Path(__file__).resolve().parents[2] / "docs/prd/evidence/v2-12/v2.json"
+    for mutation in (
+        "missing_term",
+        "repeat_seats",
+        "wrong_version",
+        "wrong_total",
+        "reads",
+        "wrong_question",
+    ):
+        report = json.loads(archive.read_text(encoding="utf8"))
+        cases = report["cases"]
+        questions = cases["unprefixed"]["questions"]
+        recovery = cases["recovery"]
+        if mutation == "missing_term":
+            questions.remove("months")
+        elif mutation == "repeat_seats":
+            questions.append("seats")
+        elif mutation == "wrong_version":
+            recovery["steps"][0]["version"] = 1
+        elif mutation == "wrong_total":
+            recovery["totals"] = [None]
+        elif mutation == "wrong_question":
+            cases["scope"]["question"] = "600 元是月费还是年费？"
+            cases["scope"]["steps"][1]["evidence"]["price_basis"] = (
+                "600 元是月费还是年费？\n回复：合计"
+            )
+        else:
+            recovery["steps"][0]["policy_reads"] += 1
+        assert scores(report) == scores(json.loads(archive.read_text(encoding="utf8")))
+        with pytest.raises(AssertionError):
+            validate_report(report)

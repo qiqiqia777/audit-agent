@@ -113,6 +113,13 @@ def validate_report(report):
     assert cases["equipment"]["totals"] == ["2400.00"]
     assert cases["recovery"]["policy_reads"] == (2 if version == "v1" else 1)
     assert cases["recovery"]["suggestions"] == 1
+    [recovered] = cases["recovery"]["steps"]
+    assert recovered["version"] == 2 and cases["recovery"]["totals"] == ["7200.00"]
+    assert recovered["policy_reads"] == cases["recovery"]["policy_reads"]
+    if version == "v2":
+        questions = cases["unprefixed"]["questions"]
+        assert {"item", "months"} <= set(questions) and "seats" not in questions
+        assert "600 元是每席还是三个席位合计？" in cases["scope"]["question"]
     assert cases["scope"]["totals"] == [None, None]
     assert cases["scope"]["basis"] == ("all_seats" if version == "v2" else None)
     assert cases["unprefixed"]["created"] == (version == "v2")

@@ -6,11 +6,13 @@ from pathlib import Path
 
 from email_agent.purchase.facts import (
     RULES,
+    QUOTE_FIELDS,
     denied_amount,
     fresh,
     interpret,
     validate,
     scope_question,
+    stale_quote_fields,
 )
 
 POLICY = Path(__file__).resolve().parents[2] / "minihermes" / "ops" / "procurement_policy.json"
@@ -23,10 +25,28 @@ SUBMIT = "submit_review"
 
 
 def facts(snapshot):
+    fields, proof, _ = _verified_facts(snapshot)
+    return fields, proof
+
+
+def _verified_facts(snapshot):
+    intake = snapshot.get("review", {}).get("intake")
+    if intake:
+        if snapshot["materials"].keys() != intake["evidence"].keys():
+            raise ValueError("MissingIntakeEvidence")
+        return snapshot["materials"].copy(), intake["evidence"].copy(), False
+    conflict = False
     verified, proof = {}, {}
     events = {e["source"]: e for e in snapshot.get("conversation", {}).get("events", [])}
     for mail in snapshot["mail_history"]:
         action = interpret(mail["body"], snapshot["category"])
+        if action.quote_conflict:
+            conflict = True
+            for key in QUOTE_FIELDS:
+                verified.pop(key, None)
+                proof.pop(key, None)
+        elif "amount" in action.fields:
+            conflict = False
         if action.action == "scope" and mail.get("basis"):
             answer = events.get("mail:" + mail["message_id"])
             if not answer or answer["reply_status"] != "unique":
@@ -40,6 +60,9 @@ def facts(snapshot):
                 raise ValueError("MissingScopeQuestion")
             verified["price_basis"] = mail["basis"]
             proof["price_basis"] = question["body"] + "\n回复：" + answer["body"]
+        for key in stale_quote_fields(verified, action.fields):
+            verified.pop(key, None)
+            proof.pop(key, None)
         for key, value in action.fields.items():
             verified[key] = value
             proof[key] = mail["body"]
@@ -52,16 +75,18 @@ def facts(snapshot):
         ):
             verified.pop("price_basis", None)
             proof.pop("price_basis", None)
-    return verified, proof
+    return verified, proof, conflict
 
 
 def contract(snapshot, scenario="normal"):
     category = snapshot["category"]
     policy = json.loads(POLICY.read_text(encoding="utf8"))
     clauses = policy["categories"][category]
-    fields, evidence = facts(snapshot)
+    fields, evidence, conflict = _verified_facts(snapshot)
     request = {key: snapshot[key] for key in ("id", "version", "category", "conversation")}
     request.update(materials=fields, evidence=evidence)
+    if conflict:
+        request["quote_conflict"] = True
     reads = dict(
         read_request=request,
         read_policy=dict(version=policy["version"], clauses=clauses),
@@ -90,7 +115,12 @@ def contract(snapshot, scenario="normal"):
     tools.append(
         dict(
             name=SUBMIT,
-            description="提交建议和逐字段证据，不能审批或发信",
+            description=(
+                "提交建议和逐字段证据，不能审批或发信。application 和 version 分别取自 "
+                "read_request 的 id 和 version。逐字复制其 materials 和 evidence 对象，"
+                "保留所有键名、值和类型，不得补充或改写。clauses 填适用的制度条款编号，"
+                "cases 仅填引用的授权案例整数 ID，未引用填 []。提交一次后停止调用工具。"
+            ),
             schema=dict(
                 type="object",
                 properties=properties,
@@ -167,6 +197,10 @@ def accept(spec, receipt, execution, budget):
     if not proposal["clauses"] or not set(proposal["clauses"]) <= policy["clauses"].keys():
         raise ValueError("UnknownClause")
     report = RULES[request["category"]](request["materials"])
+    if request.get("quote_conflict"):
+        for item in report["questions"]:
+            if item["field"] == "amount":
+                item["question"] = "报价信息存在冲突，请确认唯一有效的人民币报价及其适用范围。"
     if request["category"] == "software" and (question := scope_question(report["materials"])):
         for item in report["questions"]:
             if item["field"] == "price_basis":
@@ -180,6 +214,8 @@ def accept(spec, receipt, execution, budget):
         tools=[r["name"] for r in receipt["results"]],
         calls=receipt["calls"],
     )
+    if "model" in spec:
+        meta["model"] = spec["model"]
     report.update(
         policy_version=policy["version"],
         clauses=policy["clauses"],

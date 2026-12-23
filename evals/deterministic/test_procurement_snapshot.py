@@ -4,6 +4,7 @@ from contextlib import closing
 import pytest
 
 from email_agent.procurement import ProcurementStore
+from evals.legacy_review import claim_fixture
 from evals.deterministic.test_procurement_conversation import mail
 
 
@@ -49,7 +50,7 @@ def test_snapshot_keeps_old_question_and_ambiguous_links(tmp_path):
 def test_claim_binds_conversation_and_read_request_is_data(tmp_path, monkeypatch):
     from minihermes.ops import procurement_review
     store, staff, ident = setup_request(tmp_path)
-    work = store.claim_review()
+    work = claim_fixture(store)
     snap = work['snapshot']
     assert snap['conversation']['version'] == work['job']['version'] == snap['version']
     class StopModel(Exception):
@@ -65,7 +66,7 @@ def test_claim_binds_conversation_and_read_request_is_data(tmp_path, monkeypatch
     monkeypatch.setattr(procurement_review, 'run_loop', inspect)
     with pytest.raises(StopModel):
         procurement_review.review_request(None, 'scripted', snap)
-    store.finish_review(work['job'], {'materials': {}, 'review': {}})
+    store.finish_review(work['job'], {'materials': {}, 'review': {}}, claim=work['marker'])
     assert store.detail(ident, 'design')['materials']['quantity'] == 2
     with closing(store.connect()) as db:
         assert db.execute('SELECT state FROM review_jobs WHERE id=?', (work['job']['id'],)).fetchone()[0] == 'superseded'
@@ -78,6 +79,6 @@ def test_claim_skips_job_changed_before_snapshot(tmp_path, monkeypatch):
         store.intake(mail('<claim-gap@test>', '数量：3', f'Re: 申请 #{ident}'), staff)
         return original(application_id, department)
     monkeypatch.setattr(store, 'review_snapshot', changed)
-    assert store.claim_review() == {'skip': True}
+    assert claim_fixture(store) == {'skip': True}
     with closing(store.connect()) as db:
         assert db.execute("SELECT state FROM review_jobs ORDER BY id LIMIT 1").fetchone()[0] == 'superseded'

@@ -48,8 +48,8 @@ def test_v4_upgrade_keeps_historical_timing_unknown_and_flags_clock(config, tmp_
     with connect(config) as db:
         db.execute('ALTER TABLE inbound_events DROP COLUMN first_attempt_at, DROP COLUMN completed_at')
         db.execute('UPDATE procurement_schema_version SET version=4')
-    assert initialize(config) == 5
-    assert initialize(config) == 5
+    assert initialize(config) == 6
+    assert initialize(config) == 6
     old = queue_metrics(config)['events'][0]
     assert old['wait_seconds'] is None and old['completed_at'] is None
     # A migrated retry has already attempted before timing existed. Its next
@@ -70,7 +70,7 @@ def test_v4_upgrade_keeps_historical_timing_unknown_and_flags_clock(config, tmp_
 
 def test_fixed_serial_backlog_recovery_and_delayed_model(config, tmp_path):
     from email_agent.procurement_queue_metrics import queue_metrics
-    from email_agent.procurement_worker import work_once
+    from evals.legacy_review import work_once
     from email_agent.procurement_consumer import ConsumerBusy
     from evals.helpers import ScriptedClient, response, tool_block, text_block
     store = ProcurementStore(tmp_path / 'business.sqlite', model_review=True, postgres=config)

@@ -1,6 +1,6 @@
 """Internal child of test_v2_compare. Only synthetic mail and a private test schema."""
 
-from contextlib import closing
+from contextlib import closing, nullcontext
 import json
 import os
 from pathlib import Path
@@ -57,7 +57,7 @@ def open_test_store(schema, v2, folder):
 
 
 def crash_legacy(store):
-    from email_agent.procurement_worker import work_once
+    from evals.legacy_review import work_once
 
     client = script()
     original = client.messages.create
@@ -76,7 +76,7 @@ def crash_legacy(store):
 
 
 def legacy_review(store, ident, restart, answer):
-    from email_agent.procurement_worker import work_once
+    from evals.legacy_review import work_once
 
     if restart:
         proc = subprocess.run([sys.executable, *sys.argv, "crash"], timeout=60)
@@ -156,8 +156,8 @@ def durable_review(store, folder, restart):
 
     observed = []
 
-    def capture(name, data):
-        receipt = invoke(name, data)
+    def capture(name, data, *, owner):
+        receipt = invoke(name, data, owner=owner)
         observed.append(receipt)
         return receipt
 
@@ -216,16 +216,23 @@ class Replay:
         self.confirmed.append(expected)
         self.record["unexpected_actions"].extend(delivery_errors([expected], self.sent[before:]))
 
-    def receive(self, event):
+    def receive(self, event, *, sent_at=None):
         event_id = self.inbox.put(event)
         assert self.inbox.put(event) == event_id
         with consumer(self.store, STAFF) as queue:
             assert queue.work_once() and not queue.work_once()
         with closing(self.store.connect()) as db:
             row = db.execute(
-                "SELECT state,application_id FROM inbound_events WHERE event_id=?", (event_id,)
+                """SELECT state,application_id,
+                          EXTRACT(EPOCH FROM received_at::timestamp) AS received_epoch
+                   FROM inbound_events WHERE event_id=?""",
+                (event_id,),
             ).fetchone()
         assert row["state"] == "succeeded"
+        if sent_at is not None:
+            delay = int(row["received_epoch"]) - sent_at
+            assert 86400 <= delay < 86520
+            self.record["reply_delay_seconds"] = delay
         return row["application_id"]
 
     def review(self, ident, restart=False, answer=False):
@@ -319,7 +326,18 @@ class Replay:
                 )
                 assert not draft["attempts"]
                 return
-            self.confirm(ident, event.metadata["from"], "补件", followup=draft["id"])
+            clock = nullcontext()
+            if name == "scope":
+                # Offset only the web sender. PostgreSQL timestamps the real inbox write.
+                with closing(self.store.connect()) as db:
+                    now = db.execute(
+                        "SELECT floor(EXTRACT(EPOCH FROM clock_timestamp()))"
+                    ).fetchone()[0]
+                clock = patch("email_agent.procurement_web.time", wraps=time)
+            with clock as sender:
+                if name == "scope":
+                    sender.time.return_value = int(now) - 86400
+                self.confirm(ident, event.metadata["from"], "补件", followup=draft["id"])
             [sent] = self.store.followups(ident, "design", 0)
             assert sent["state"] == "sent"
             if name == "scope":
@@ -327,7 +345,10 @@ class Replay:
                 [waiting] = self.store.followups(ident, "design", sent["sent_at"] + 86400)
                 assert waiting["closed_at"] is None
                 assert (
-                    self.receive(mail("<answer@test>", "合计", "回复", reply=sent["message_id"]))
+                    self.receive(
+                        mail("<answer@test>", "合计", "回复", reply=sent["message_id"]),
+                        sent_at=sent["sent_at"],
+                    )
                     == ident
                 )
                 row = self.review(ident, answer=True)
