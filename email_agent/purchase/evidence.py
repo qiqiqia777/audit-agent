@@ -54,8 +54,14 @@ def verify_correction(body, category, fields):
         raise ValueError("CorrectionMismatch:" + name)
 
 
-def matches_scope_answer(body, materials, basis):
-    """Check the entire reply, even when the proposal cites just '一起算'."""
+def matches_quote(body, materials, category):
+    """Check explicit terms against the full quote, including retained fields."""
+    basis = materials.get("price_basis")
+    if basis and any(
+        re.search(pattern, body) and key != basis
+        for key, pattern in BASIS[category].items()
+    ):
+        return False
     if basis == "all_seats":
         counts = {
             number(token)
@@ -63,7 +69,7 @@ def matches_scope_answer(body, materials, basis):
         }
         if counts and counts != {materials.get("seats")}:
             return False
-    if any(
+    if category == "software" and materials.get("billing_period") and any(
         re.search(pattern, body) and period != materials.get("billing_period")
         for period, pattern in PERIOD.items()
     ):

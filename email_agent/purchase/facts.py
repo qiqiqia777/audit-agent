@@ -28,6 +28,10 @@ def fresh(body):
     )[0].strip()
 
 
+def approval_on_hold(body):
+    return bool(re.search("暂缓审批|先别批|暂时别批|暂停审批|等我确认|报价不对", body))
+
+
 def number(token):
     return int(token) if token.isascii() else DIGITS.index(token.replace("两", "二"))
 

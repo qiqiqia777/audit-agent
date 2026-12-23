@@ -4,11 +4,12 @@ from dataclasses import dataclass
 import re
 
 from email_agent.purchase.evidence import (
-    matches_scope_answer,
+    matches_quote,
     unsafe_price,
     verify,
     verify_correction,
 )
+from email_agent.purchase.facts import approval_on_hold
 from email_agent.purchase.quote import mentions_price
 
 
@@ -109,7 +110,7 @@ def validate(data, context):
         raise ValueError("UnexpectedFields")
     if not entries and intent in ("answer_question", "update_materials"):
         raise ValueError("MissingFields")
-    if re.search("暂缓审批|先别批|暂时别批|暂停审批|等我确认", body):
+    if approval_on_hold(body):
         raise Manual("ApprovalOnHold")
     if intent == "request_withdrawal" and re.search("不(?:用|要|必)?撤|别撤|无需撤", body):
         raise Manual("WithdrawalDisputed")
@@ -140,12 +141,13 @@ def validate(data, context):
         evidence[name] = item["quote"]
     if intent in WRITE:
         verify_correction(body, category, fields)
-    if intent == "answer_question" and "price_basis" in fields:
-        materials = current["materials"] | fields
-        if not matches_scope_answer(body, materials, fields["price_basis"]):
-            raise Manual("QuoteScopeMismatch")
-    elif mentions_price(body) and intent in WRITE and "amount" not in fields:
-        raise ValueError("MissingFieldEvidence:amount")
+        scope_answer = intent == "answer_question" and "price_basis" in fields
+        if mentions_price(body) and "amount" not in fields and not scope_answer:
+            raise ValueError("MissingFieldEvidence:amount")
+        if current or "price_basis" in fields:
+            materials = (current["materials"] if current else {}) | fields
+            if not matches_quote(body, materials, category):
+                raise Manual("QuoteScopeMismatch")
     return Proposal(
         intent,
         category,

@@ -218,6 +218,7 @@ def test_busy_retry(env, tmp_path):
     from email_agent.durable.bridge import model_owner
 
     store, inbox = env
+    first, _ = receive(env, tmp_path, mail("<earlier@test>", BODY, "新同事"), valid())
     inbox.put(mail("<busy@test>", BODY, "新同事"))
     provider, calls = scripted(valid())
     with consumer(store, STAFF, intake=AgentIntake(tmp_path, provider)) as queue:
@@ -225,13 +226,18 @@ def test_busy_retry(env, tmp_path):
             assert not queue.work_once()
         assert not calls
         with connect(store.postgres) as db:
-            assert db.execute("SELECT state,attempts FROM inbound_events").fetchone() == (
+            assert db.execute(
+                "SELECT state,attempts,intake_record FROM inbound_events WHERE state='retry'"
+            ).fetchone() == (
                 "retry",
                 0,
+                None,
             )
-            db.execute("UPDATE inbound_events SET next_attempt_at=0")
+            db.execute("UPDATE inbound_events SET next_attempt_at=0 WHERE state='retry'")
+        assert run_once(store, tmp_path)
+        assert store.detail(first[2], "design")["version"] == 2
         assert queue.work_once()
-    assert len(calls) == 2 and len(store.inbox("design")) == 1
+    assert len(calls) == 2 and len(store.inbox("design")) == 2
 
 
 def test_stale_snapshot(env, tmp_path, monkeypatch):

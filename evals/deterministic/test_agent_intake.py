@@ -13,6 +13,24 @@ def context(body):
     )
 
 
+def test_busy_model_does_not_freeze_unstarted_intake(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from email_agent.durable.bridge import ModelBusy
+    from email_agent.purchase import receive
+    from evals.integration.test_procurement_consumer import STAFF, mail
+
+    worker = SimpleNamespace(db=MagicMock(), staff=STAFF, store=SimpleNamespace(postgres=True))
+    worker.db.execute.return_value.fetchone.return_value = None
+    monkeypatch.setattr(receive, "snapshot", lambda *args: (None, context("申请软件")))
+    monkeypatch.setattr(receive, "model_owner", MagicMock(side_effect=ModelBusy))
+    agent = receive.AgentIntake(tmp_path, scripted()[0])
+    with pytest.raises(ModelBusy):
+        agent.process(worker, mail("<busy@test>"), dict(id=1, source_key="key", intake_record=None))
+    assert not list(tmp_path.iterdir())
+    assert not any("UPDATE inbound_events" in call.args[0] for call in worker.db.execute.call_args_list)
+
+
 def proposal(body, *fields, intent="create_request", category="software", question_id=0):
     return dict(
         intent=intent,

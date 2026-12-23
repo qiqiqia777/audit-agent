@@ -17,6 +17,52 @@ from evals.integration.test_procurement_consumer import STAFF, mail
 BODY = "申请订阅星云软件用于制图，3席，期限12个月，每席位每月120元"
 
 
+@pytest.mark.parametrize(
+    "text,extra",
+    [
+        ("改成8席，每席每年120元", []),
+        ("改成8席，全部席位每月120元", []),
+        ("调整为8席，五席合计每月120元", [("price_basis", "all_seats", "合计")]),
+    ],
+)
+def test_correction_checks_the_entire_quote(text, extra):
+    old = dict(seats=5, months=12, amount="120", billing_period="monthly", price_basis="per_seat")
+    ctx = context(text) | {"application": dict(category="software", materials=old)}
+    fields = [("seats", "8", "8席"), ("amount", "120", "120元"), *extra]
+    with pytest.raises(Manual, match="QuoteScopeMismatch"):
+        validate(proposal(text, *fields, intent="update_materials"), ctx)
+
+
+def test_complete_annual_correction_is_allowed():
+    text = "改成8席，每席每年120元"
+    old = dict(seats=5, months=12, amount="120", billing_period="monthly", price_basis="per_seat")
+    ctx = context(text) | {"application": dict(category="software", materials=old)}
+    data = proposal(text, ("seats", "8", "8席"), ("amount", "120", "120元"),
+                    ("billing_period", "yearly", "每年"), ("price_basis", "per_seat", "每席"),
+                    intent="update_materials")
+    from email_agent.purchase.facts import RULES
+
+    updated = old | validate(data, ctx).fields | dict(item="软件", purpose="制图")
+    assert RULES["software"](updated)["estimated_total_cny"] == "960.00"
+
+
+@pytest.mark.parametrize("text", ["报价不对，先别批", "改成8席，改成9席", "暂停审批"])
+def test_rule_intake_requires_resolution_before_approval(text, tmp_path):
+    store = ProcurementStore(tmp_path / "hold.sqlite", v2_intake=True)
+    ident = store.intake(mail("<first@test>"), STAFF)
+    store.intake(mail("<hold@test>", text, "回复", reply="<first@test>"), STAFF)
+    row = store.detail(ident, "design")
+    assert row["intake_pending"] and row["version"] == 1
+    with pytest.raises(ValueError, match="核对"):
+        store.decide(ident, "design", "boss", 1, "approved")
+    [pending] = store.pending_changes("design")
+    with pytest.raises(LookupError):
+        store.assign_change(pending["mail_key"], ident, "other")
+    store.assign_change(pending["mail_key"], ident, "design")
+    assert not store.detail(ident, "design")["intake_pending"]
+    store.decide(ident, "design", "boss", 1, "approved")
+
+
 @pytest.mark.parametrize("price", ["￥90", "¥ 90", "九十元", "90块", "人民币90", "90元"])
 def test_disputed_price_cannot_be_ignored(price):
     body = BODY + "，供应商最新确认为每席位每月" + price

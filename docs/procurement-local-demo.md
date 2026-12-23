@@ -1,4 +1,19 @@
-# 本地运行设备采购审批
+# 本地演练采购审批 V2
+
+在仓库根目录使用 Python 3.12 和 Node.js 22.20.0，运行以下命令。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -e '.[dev]'
+npm ci --prefix email_agent/durable --ignore-scripts --no-audit --no-fund
+.\.venv\Scripts\python -B -m evals.probes.v2_human
+```
+
+打开 http://127.0.0.1:18762/ ，用账号和密码 `demo` 登录。核对软件从 5 席改为 8 席后年费从 7200 元变成 11520 元，然后批准或驳回。使用临时库和模拟通知，无需接入邮箱。按 Ctrl+C 结束。
+
+## 历史参考 · V1 设备采购
+
+以下收信和 Web 命令仅记录旧版操作。V1 审查入口已退役，单靠 SQLite 收信和页面无法完成 V2 审批。请勿按下文启动真实收信。测试库审查见下方“V2 审查任务”。
 
 在 audit-agent 仓库根目录使用 Python 3.12 安装项目。安装包同时包含邮箱流程和 MiniHermes 材料检查。
 

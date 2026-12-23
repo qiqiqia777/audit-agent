@@ -256,7 +256,7 @@ class AgentIntake:
         self.budget = budget
 
     def process(self, worker, event, head):
-        db, store = worker.db, worker.store
+        db = worker.db
         key = head["source_key"]
         meta = event.metadata
         sender = parseaddr(meta.get("from", ""))[1].casefold()
@@ -271,6 +271,28 @@ class AgentIntake:
         )
         if not department or automatic or _delivery_report(meta, sender):
             return None
+        # A busy reviewer may still advance another candidate's version.
+        # Only bind the first snapshot once this intake owns the model.
+        with model_owner(worker.store.postgres) as owner:
+            bound = self._bind(db, key, meta, sender, department, head)
+            if bound is None:
+                return None
+            state, context = bound
+            try:
+                proposal, audit = execute(
+                    context, self.provider, owner, self.directory, state["execution"], self.budget
+                )
+            except Manual:
+                raise
+            except ValueError as exc:
+                code = str(exc)
+                raise Manual(
+                    code if code in ("BudgetExceeded", "ProviderFailed") else "InvalidExecution"
+                ) from exc
+            check_owner(owner)
+        return (context, proposal, state | audit, sender, department)
+
+    def _bind(self, db, key, meta, sender, department, head):
         with db:
             db.execute("BEGIN IMMEDIATE")
             if meta.get("audit_message_id"):
@@ -329,20 +351,7 @@ class AgentIntake:
                 )
             elif not (self.directory / (state["execution"] + ".sqlite")).is_file():
                 raise Manual("IntakeHistoryMissing")
-        with model_owner(store.postgres) as owner:
-            try:
-                proposal, audit = execute(
-                    context, self.provider, owner, self.directory, state["execution"], self.budget
-                )
-            except Manual:
-                raise
-            except ValueError as exc:
-                code = str(exc)
-                raise Manual(
-                    code if code in ("BudgetExceeded", "ProviderFailed") else "InvalidExecution"
-                ) from exc
-            check_owner(owner)
-        return (context, proposal, state | audit, sender, department)
+        return state, context
 
     def commit(self, worker, event, head, result):
         db = worker.db

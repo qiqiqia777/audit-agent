@@ -13,6 +13,9 @@ from email_agent.events import Event, EventType
 from email_agent.procurement_conversation import record as record_conversation
 
 
+_HOLD_PATCH = json.dumps({"_v2_hold": True})
+
+
 def _delivery_report(meta, sender):
     mime = meta.get("content_type", "").partition(";")[0].strip().lower()
     return (
@@ -460,8 +463,11 @@ class ProcurementStore:
         candidates = sorted((numbers | matched) & owned) if numbers or refs else sorted(owned)
         if not candidates:
             return None
+        hold = False
         if self.v2_intake and not record_only:
-            from email_agent.purchase.facts import interpret, linked_scope
+            from email_agent.purchase.facts import (
+                approval_on_hold, denied_amount, fresh, interpret, linked_scope,
+            )
 
             body = meta.get("email_thread", "")
             if interpret(body).action == "scope":
@@ -474,6 +480,18 @@ class ProcurementStore:
             else:
                 # Defer interpretation until assignment establishes the category.
                 materials = {"_v2_reply": True}
+                current = fresh(body)
+                hold = approval_on_hold(current)
+                if len(candidates) == 1 and (numbers or matched):
+                    category = db.execute(
+                        "SELECT category FROM applications WHERE id=?", (candidates[0],)
+                    ).fetchone()[0]
+                    action = interpret(body, category)
+                    hold = hold or (
+                        action.action == "clarify" and not action.quote_conflict
+                        and not denied_amount(current)
+                    )
+        patch = None if record_only else json.dumps(materials)
         db.execute(
             "INSERT INTO incoming_changes(mail_key,sender,department,patch,candidates,applied_to,body) VALUES(?,?,?,?,?,NULL,?)",
             (
@@ -481,12 +499,12 @@ class ProcurementStore:
                 sender,
                 department,
                 # NULL means audit only. An empty object still requires review.
-                None if record_only else json.dumps(materials),
+                _HOLD_PATCH if hold else patch,
                 json.dumps(candidates),
                 meta.get("email_thread", ""),
             ),
         )
-        if len(candidates) == 1 and (numbers or matched):
+        if not hold and len(candidates) == 1 and (numbers or matched):
             self._apply_change(db, key, candidates[0], department)
             return candidates[0]
         return None
@@ -512,6 +530,10 @@ class ProcurementStore:
         db.execute("UPDATE incoming_changes SET applied_to=? WHERE mail_key=?", (ident, key))
         record_conversation(db, 'mail', key, ident)
         if change["patch"] is None:
+            return
+        if change["patch"] == _HOLD_PATCH:
+            # Explicit manager acknowledgement only. No inferred edits or new review.
+            db.execute("UPDATE incoming_changes SET patch=NULL WHERE mail_key=?", (key,))
             return
         patch = json.loads(change["patch"])
         previous = json.loads(row["review"])
@@ -846,10 +868,22 @@ class ProcurementStore:
                        VALUES(?,?,?,?)""",
                        (event_id, manager, "核对后不改材料：" + reason.strip(), attempts))
 
+    @staticmethod
+    def _pending_hold(db, row):
+        return any(
+            row["id"] in json.loads(change[0])
+            for change in db.execute(
+                """SELECT candidates FROM incoming_changes
+                   WHERE department=? AND sender=? AND applied_to IS NULL AND patch=?""",
+                (row["department"], row["sender"], _HOLD_PATCH),
+            )
+        )
+
     def pending_changes(self, department):
         with closing(self.connect()) as db:
             return [
-                dict(r) | {"candidates": json.loads(r["candidates"])}
+                dict(r) | {"candidates": json.loads(r["candidates"]),
+                           "hold": r["patch"] == _HOLD_PATCH}
                 for r in db.execute(
                     "SELECT * FROM incoming_changes WHERE department=? AND applied_to IS NULL",
                     (department,),
@@ -939,12 +973,12 @@ class ProcurementStore:
             (application_id,),
         ).fetchone()
         result["model_review"] = dict(job) if job else None
-        result["intake_pending"] = False
+        result["intake_pending"] = not row["decision"] and self._pending_hold(db, row)
         result["wait_alerts"] = []
         if self.postgres:
             from email_agent.purchase.receive import intake_pending
 
-            result["intake_pending"] = intake_pending(db, row)
+            result["intake_pending"] = result["intake_pending"] or intake_pending(db, row)
             result["wait_alerts"] = [
                 dict(item) for item in db.execute(
                     """SELECT version,result::jsonb->'wait'->>'error' AS error
@@ -1015,6 +1049,10 @@ class ProcurementStore:
                 ).fetchone()
                 if not job or job["state"] != "completed":
                     raise ValueError("本版本的模型审查尚未完成，请先核对审查结果")
+            if decision == "approved" and json.loads(row["review"]).get("withdrawal_requested"):
+                raise ValueError("申请人请求撤回，请负责人核对")
+            if decision == "approved" and self._pending_hold(db, row):
+                raise ValueError("有来信待人工核对，请暂缓批准")
             if decision == "approved" and self.postgres:
                 from email_agent.purchase.receive import intake_pending
 
@@ -1036,8 +1074,6 @@ class ProcurementStore:
                     for key in ("amount", "billing_period")
                 ):
                     raise ValueError("材料中的报价冲突，请重新审查并核实")
-            if decision == "approved" and json.loads(row["review"]).get("withdrawal_requested"):
-                raise ValueError("申请人请求撤回，请负责人核对")
             if decision == "approved" and json.loads(row["review"])["status"] != "ready_for_review":
                 raise ValueError("材料尚待补齐")
             db.execute(

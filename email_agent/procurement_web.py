@@ -111,10 +111,11 @@ def create_app(store, managers, deliver, wait_seconds=48 * 3600):
             <a href="{{url_for('detail', ident=r.id)}}">申请 #{{r.id}}</a> · {{r.sender}} ·
             {{decisions.get(r.decision,'待审批')}} {{states.get(r.notification_status,'')}}</li>
             {% else %}<li>暂无申请</li>{% endfor %}</ul>{% for change in changes %}<form method="post" action="/assign">
-            <h2>补件归属待确认</h2><p>{{change.sender}} · {{change.body}}</p>
+            <h2>{{'暂停批准，来信待核对' if change.hold else '补件归属待确认'}}</h2>
+            <p>{{change.sender}} · {{change.body}}</p>
             <input type="hidden" name="csrf" value="{{session.csrf}}"><input type="hidden" name="key" value="{{change.mail_key}}">
             {% for id in change.candidates %}<p><a href="{{url_for('detail',ident=id)}}">查看候选申请 #{{id}}</a>
-            <button name="ident" value="{{id}}">归入申请 #{{id}}</button></p>{% endfor %}</form>{% endfor %}""",
+            <button name="ident" value="{{id}}">{% if change.hold %}已核对，不改材料，解除本次暂停并{% endif %}归入申请 #{{id}}</button></p>{% endfor %}</form>{% endfor %}""",
             rows=rows,
             manual=store.pending_intake(managers[session["manager"]]["department"]),
             changes=store.pending_changes(managers[session["manager"]]["department"]),
