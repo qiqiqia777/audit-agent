@@ -1,4 +1,4 @@
-"""One PostgreSQL inbound consumer. No model or SMTP calls in this process."""
+"""One PostgreSQL inbound consumer. Optional model intake between short transactions. No SMTP."""
 import argparse
 import json
 import math
@@ -19,7 +19,7 @@ class ConsumerBusy(ValueError):
 
 
 @contextmanager
-def consumer(store, staff, *, max_attempts=3, retry_delay=30):
+def consumer(store, staff, *, max_attempts=3, retry_delay=30, intake=None):
     if type(max_attempts) is not int or max_attempts < 1:
         raise ValueError('max_attempts must be a positive integer')
     if not math.isfinite(retry_delay) or retry_delay < 0:
@@ -37,6 +37,9 @@ def consumer(store, staff, *, max_attempts=3, retry_delay=30):
         if not locked:
             raise ConsumerBusy('Inbound consumer already active')
         worker = Consumer(store, db, dict(staff), max_attempts, retry_delay)
+        if intake is not None and not (store.v2_intake and store.model_review):
+            raise ValueError("Agent intake requires V2 and review jobs")
+        worker.intake = intake
         try:
             worker._recover()
             yield worker
@@ -50,7 +53,9 @@ class Consumer:
     def __init__(self, store, db, staff, max_attempts=3, retry_delay=30):
         self.store, self.db, self.staff = store, db, staff
         self.active = True
+        self.intake = None
         self._processing = threading.Lock()
+        self._next_scan = 0
         self.max_attempts, self.retry_delay = max_attempts, retry_delay
         self.blocked = None
 
@@ -142,6 +147,14 @@ class Consumer:
             return ('new', row['source_key'])
         return None
 
+    def check_deadlines(self, now):
+        """The durable mailbox only enqueues. Scan waits even on an idle consumer."""
+        if not self.active:
+            raise ValueError("Consumer scope has ended")
+        if self.store.v2_intake and now >= self._next_scan:
+            self.store.materialize_due_followups(now)
+            self._next_scan = now + 1
+
     def work_once(self):
         if not self.active:
             raise ValueError('Consumer scope has ended')
@@ -187,10 +200,19 @@ class Consumer:
             payload = db.execute('SELECT payload FROM inbound_mail WHERE source_key=?',
                                  (head['source_key'],)).fetchone()[0]
         attempt = head['attempts'] + 1
+        from email_agent.durable.bridge import ModelBusy
+        from email_agent.purchase.proposals import Manual
+        result = None
         try:
+            event = Event.from_dict(json.loads(payload))
+            if head["intake_record"] and not self.intake:
+                raise Manual("AgentRequired")
+            result = self.intake.process(self, event, head) if self.intake else None
             with db:
-                ident = self.store._intake(db, Event.from_dict(json.loads(payload)), self.staff,
-                                          source_key=head['source_key'])
+                if self.intake:
+                    ident = self.intake.commit(self, event, head, result)
+                else:
+                    ident = self.store._intake(db, event, self.staff, source_key=head['source_key'])
                 saved = db.execute(
                     "UPDATE inbound_events SET state='succeeded',application_id=?,completed_at=extract(epoch FROM clock_timestamp()) "
                     "WHERE id=? AND state='processing' AND attempts=?",
@@ -198,6 +220,23 @@ class Consumer:
                 )
                 if saved.rowcount != 1:
                     raise ValueError('Inbound attempt changed before business commit')
+        except ModelBusy:
+            # Busy review worker: contention does not consume the business retry budget.
+            if not self.intake:
+                raise
+            with db:
+                db.execute("UPDATE inbound_events SET state='retry', attempts=attempts-1,"
+                           "next_attempt_at=? WHERE id=?", (time.time()+0.5, head['id']))
+            return False
+        except Manual as exc:
+            with db:
+                sender = parseaddr(event.metadata.get("from", ""))[1].casefold()
+                info = json.dumps({"department": self.staff.get(sender)})
+                audit = json.dumps(result[2], ensure_ascii=False) if result else None
+                db.execute("""UPDATE inbound_events SET state='manual',error=?,
+                           intake_record=COALESCE(?,intake_record,?) WHERE id=?
+                           AND state='processing' AND attempts=?""", (str(exc), audit, info, head["id"], attempt))
+            return True
         except Exception as exc:
             with db:
                 self._retry(dict(head) | {'attempts': attempt}, type(exc).__name__)
@@ -210,6 +249,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Single serial PostgreSQL inbound business consumer')
     parser.add_argument('--env-file')
     parser.add_argument('--roster', type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--agent-intake', action='store_true', help='启用 V2 模型受理')
+    mode.add_argument('--v2-intake', action='store_true', help='启用采购 V2 无前缀建单试验')
     parser.add_argument('--once', action='store_true')
     parser.add_argument('--max-attempts', type=int, default=3)
     parser.add_argument('--retry-delay', type=float, default=30)
@@ -223,7 +265,14 @@ def main(argv=None):
     directory = cfg.data_dir / 'procurement'
     directory.mkdir(parents=True, exist_ok=True)
     store = open_store(directory / 'applications.sqlite', model_review=True)
-    with consumer(store, staff, max_attempts=args.max_attempts, retry_delay=args.retry_delay) as worker:
+    store.v2_intake = args.v2_intake or args.agent_intake
+    intake = None
+    if args.agent_intake:
+        from email_agent.purchase.receive import AgentIntake
+        from email_agent.durable.provider import live_provider
+        intake = AgentIntake(directory / "intake", live_provider())
+    with consumer(store, staff, max_attempts=args.max_attempts, retry_delay=args.retry_delay,
+                  intake=intake) as worker:
         if args.retry_event:
             worker.retry_manual(args.retry_event, args.actor, args.reason)
             return
@@ -231,6 +280,8 @@ def main(argv=None):
         while True:
             try:
                 handled = worker.work_once()
+                if store.v2_intake:
+                    worker.check_deadlines(time.time())
             except Exception as exc:
                 if args.once:
                     raise

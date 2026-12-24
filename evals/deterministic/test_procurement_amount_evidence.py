@@ -2,7 +2,7 @@
 
 import pytest
 
-from email_agent.procurement_worker import work_once
+from evals.legacy_review import work_once
 from evals.deterministic.test_procurement_model_review import MATERIALS, new_application, script
 from evals.helpers import ScriptedClient, response, text_block, tool_block
 

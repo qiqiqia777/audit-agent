@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.scripts]
-procurement-review = "email_agent.procurement_worker:main"
+procurement-review-v2 = "email_agent.purchase.worker:main"
 procurement-inbox = "email_agent.procurement_mailbox:main"
 procurement-web = "email_agent.procurement_web:main"
 # Branded CLI: `minihermes dashboard`, `minihermes voice`, `minihermes` to chat, etc.
@@ -75,6 +75,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
+exclude = ["**/node_modules", "**/node_modules/**"]
 packages = ["minihermes", "email_agent"]
 
 [tool.ruff]

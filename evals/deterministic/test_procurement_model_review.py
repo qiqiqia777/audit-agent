@@ -5,7 +5,7 @@ import pytest
 
 from email_agent.events import Event, EventType
 from email_agent.procurement import ProcurementStore
-from email_agent.procurement_worker import work_once
+from evals.legacy_review import claim_fixture, work_once
 from evals.helpers import ScriptedClient, response, text_block, tool_block
 from minihermes.ops.procurement_review import review_request
 
@@ -113,10 +113,10 @@ def test_model_cannot_forge_scope_or_sources(tmp_path, changes):
 
 def test_stale_model_result_cannot_overwrite_reply(tmp_path):
     store, ident, inbound = new_application(tmp_path)
-    work = store.claim_review()
+    work = claim_fixture(store)
     result = review_request(script(), "offline-test", work["snapshot"])
     assert inbound("<reply@test>", "改成8席", f"采购申请 #{ident}") == ident
-    store.finish_review(work["job"], result)
+    store.finish_review(work["job"], result, claim=work["marker"])
     record = store.detail(ident, "设计")
     assert record["materials"]["seats"] == 8
     with closing(store.connect()) as db:

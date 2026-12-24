@@ -3,6 +3,7 @@ import hashlib
 
 import pytest
 
+from evals.legacy_review import claim_fixture
 from evals.integration.test_procurement_postgres import config as config
 
 
@@ -38,7 +39,7 @@ def test_import_preserves_source_and_rejects_repeat(config, tmp_path):
     assert hashlib.sha256(source.read_bytes()).hexdigest() == before
     store = ProcurementStore(tmp_path / "runtime.sqlite", model_review=True, postgres=config)
     assert store.intake(event, {"staff@example.invalid": "test"}) == 42
-    assert store.claim_review()["job"]["application_id"] == 42
+    assert claim_fixture(store)["job"]["application_id"] == 42
     with connect(config) as db:
         assert db.execute("SELECT materials FROM applications WHERE id=42").fetchone()[0].find("1200.55") > 0
         assert db.execute("SELECT count(*) FROM review_jobs").fetchone()[0] == 1

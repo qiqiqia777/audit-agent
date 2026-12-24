@@ -126,8 +126,8 @@ def test_upgrade_v3_preserves_pending_mail_and_is_repeatable(config):
         db.execute('DROP TABLE inbound_resolutions')
         db.execute('ALTER TABLE inbound_events DROP COLUMN first_attempt_at, DROP COLUMN completed_at')
         db.execute('UPDATE procurement_schema_version SET version=3')
-    assert initialize(config) == 5
-    assert initialize(config) == 5
+    assert initialize(config) == 6
+    assert initialize(config) == 6
     with connect(config) as db:
         assert db.execute('SELECT event_id,state,attempts FROM inbound_events').fetchone() == (event, 'pending', 0)
 

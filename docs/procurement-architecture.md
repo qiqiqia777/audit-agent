@@ -7,11 +7,13 @@
 | 入口 | 实际组件 | 职责 |
 | --- | --- | --- |
 | procurement-inbox | ProcurementInbox、ImapPoller、maintain_followups | 接收入站事件、匹配申请与员工、事务保存原文与版本、检查补件等待到期 |
-| procurement-review | work_once、review_request、run_loop、ToolRegistry | 独立领取持久化审查任务，读取制度和授权案例，执行模型审查并校验提交 |
+| procurement-review-v2 | purchase.worker.run_once、claim、durable.bridge、finish_review | 领取任务、执行审查、按领取标记和版本写回 |
 | procurement-web | create_app、ProcurementStore、smtp_delivery | 负责人登录、部门范围检查、预览、决定、确认发送和核实发送结果 |
 
-三个进程使用同一个 DATA_DIR/procurement/applications.sqlite。模型网络调用在 SQLite 写事务外执行。
-模型服务使用进程文件锁限制同一数据目录的并发领取者，重启后重新排队中断任务。
+V2 审查命令要求 PostgreSQL。启动前停旧程序并核对在途任务，见 [交接清单](prd/procurement-v2-intake.md)。
+
+## V1 历史设计（以下不作 V2 启动说明）
+
 邮箱维护线程只创建催办草稿，所有外发均经页面确认。产品采购流程使用事件类型、IMAP 适配与显式 SQLite 状态转移。
 
 ## 数据与可核对记录

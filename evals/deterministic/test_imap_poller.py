@@ -281,3 +281,40 @@ def test_poller_matches_protocol(tmp_path):
 
     poller, _ = make_poller(tmp_path, [], startup_time=datetime.now())
     assert isinstance(poller, EventSource)
+
+
+def test_auto_submitted_header_reaches_intake(tmp_path):
+    startup = datetime(2026, 9, 14, 12)
+    message = FakeMessage("1", "Re: request", startup)
+    message.headers = FakeHeaders({"auto-submitted": ("auto-replied",)})
+    poller, q = make_poller(tmp_path, [message], startup_time=startup)
+    assert poller.poll_once() == 1
+    assert drain(q)[0].metadata["auto_submitted"] == "auto-replied"
+
+
+def test_delivery_report_mime_reaches_intake(tmp_path):
+    startup = datetime(2026, 9, 14, 12)
+    message = FakeMessage("1", "Report", startup)
+    mime = "multipart/report; report-type=delivery-status"
+    message.headers = FakeHeaders({"content-type": (mime,)})
+    poller, q = make_poller(tmp_path, [message], startup_time=startup)
+    assert poller.poll_once() == 1
+    assert drain(q)[0].metadata["content_type"] == mime
+
+
+def test_dsn_original_headers_only(tmp_path):
+    from email import message_from_string
+
+    startup = datetime(2026, 9, 14, 12)
+    mime = 'multipart/report; report-type=delivery-status; boundary="dsn"'
+    for kind in ("message/rfc822", "text/rfc822-headers"):
+        message = FakeMessage("1", "Report", startup)
+        message.headers = FakeHeaders({"content-type": (mime,)})
+        message.obj = message_from_string(
+            f"Content-Type: {mime}\n\n--dsn\nContent-Type: text/plain\n\nMessage-ID: <fake@test>\n"
+            "--dsn\nContent-Type: message/delivery-status\n\nReporting-MTA: dns; test\n"
+            f"--dsn\nContent-Type: {kind}\n\nMessage-ID: <sent@test>\n\nMessage-ID: <quoted@test>\n--dsn--\n"
+        )
+        poller, q = make_poller(tmp_path / kind.split('/')[0], [message], startup_time=startup)
+        assert poller.poll_once() == 1
+        assert drain(q)[0].metadata["dsn_original_ids"] == ["<sent@test>"]

@@ -1,0 +1,116 @@
+{
+  "05": {
+    "events_sha256": "552fe60b313cd0e5f0a5bf178410f84be194cc12b404ccfd8cad4fe4928fab67",
+    "runs": {
+      "v1": {
+        "revision": 2,
+        "total": "7200.00",
+        "fields": 7,
+        "evidence": 7,
+        "notification": "verified",
+        "foreign": 404,
+        "duplicate": 409,
+        "journal_sha256": "23e93f2b77cb18482e5f27a91713fe68ce11e30a90fd8268c80eaefee644cfb3"
+      },
+      "v2": {
+        "revision": 2,
+        "total": "7200.00",
+        "fields": 7,
+        "evidence": 7,
+        "notification": "verified",
+        "foreign": 404,
+        "duplicate": 409,
+        "journal_sha256": "09eeccbf5ff75f65320366fb1ff03372b2ca73f5936fa04fe0d3a53cea9361de"
+      }
+    },
+    "rounds": {
+      "v1": {
+        "calls": 3,
+        "tokens": 8396,
+        "api_seconds": 3.984,
+        "tools": [
+          [
+            "read_request",
+            "read_policy",
+            "search_cases"
+          ],
+          [
+            "submit_review"
+          ],
+          []
+        ]
+      },
+      "v2": {
+        "calls": 4,
+        "tokens": 6455,
+        "api_seconds": 5.235,
+        "tools": [
+          [
+            "read_request"
+          ],
+          [
+            "read_policy",
+            "search_cases"
+          ],
+          [
+            "submit_review"
+          ],
+          []
+        ]
+      }
+    }
+  },
+  "06": {
+    "events_sha256": "33c27d052794112b2c3d8e42c99f61a8853517d446caba0f9419474e6d471d18",
+    "runs": {
+      "v2": {
+        "revision": 4,
+        "total": "7200.00",
+        "fields": 7,
+        "evidence": 7,
+        "notification": "verified",
+        "foreign": 404,
+        "duplicate": 409,
+        "journal_sha256": "517875da5eadc9b0138172e4d3c8f9ccb9bc6d4ec420c0789946a4e640e620a5"
+      }
+    },
+    "rounds": {
+      "v2": {
+        "calls": 4,
+        "tokens": 5935,
+        "api_seconds": 4.298,
+        "tools": [
+          [
+            "read_request"
+          ],
+          [
+            "read_policy",
+            "search_cases"
+          ],
+          [
+            "submit_review"
+          ],
+          []
+        ]
+      },
+      "v2-reply": {
+        "calls": 4,
+        "tokens": 7563,
+        "api_seconds": 5.36,
+        "tools": [
+          [
+            "read_request"
+          ],
+          [
+            "read_policy",
+            "search_cases"
+          ],
+          [
+            "submit_review"
+          ],
+          []
+        ]
+      }
+    }
+  }
+}

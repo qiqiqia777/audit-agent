@@ -1,4 +1,19 @@
-# 本地运行设备采购审批
+# 本地演练采购审批 V2
+
+在仓库根目录使用 Python 3.12 和 Node.js 22.20.0，运行以下命令。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -e '.[dev]'
+npm ci --prefix email_agent/durable --ignore-scripts --no-audit --no-fund
+.\.venv\Scripts\python -B -m evals.probes.v2_human
+```
+
+打开 http://127.0.0.1:18762/ ，用账号和密码 `demo` 登录。核对软件从 5 席改为 8 席后年费从 7200 元变成 11520 元，然后批准或驳回。使用临时库和模拟通知，无需接入邮箱。按 Ctrl+C 结束。
+
+## 历史参考 · V1 设备采购
+
+以下收信和 Web 命令仅记录旧版操作。V1 审查入口已退役，单靠 SQLite 收信和页面无法完成 V2 审批。请勿按下文启动真实收信。测试库审查见下方“V2 审查任务”。
 
 在 audit-agent 仓库根目录使用 Python 3.12 安装项目。安装包同时包含邮箱流程和 MiniHermes 材料检查。
 
@@ -48,16 +63,12 @@ SMTP_USER/SMTP_PASSWORD默认复用IMAP账号/密码，默认IMAP_PORT=993、SMT
 
 负责人登录后可核对预计总额 2401.10 元和演示制度条款，预览通知，然后点击批准或驳回。数据库在 DATA_DIR/procurement/applications.sqlite。送达验收需要在收件箱核对唯一申请标记和决定正文。
 
-## 模型审查
+## V2 审查任务
 
-另开终端运行 `python -m email_agent.procurement_worker --env-file .env`。
-配置 MINIHERMES_PROVIDER 及对应提供商密钥。若使用邮箱工程的 GLM_API_KEY、GLM_BASE_URL、GLM_MODEL，命令添加 --glm-compat。
-模型循环复用 MiniHermes 的现有适配。
-
-收信服务先保存原邮件并生成审查任务。模型服务异步领取，页面显示状态、建议、逐字段原文和制度依据。
-本版本审查成功后才允许审批和发送补件；模型完成会更新材料版本，负责人需核对新版。
-失败任务显示错误类别，修复配置后启动服务时添加 --retry-failed。进程锁限制同一目录一个模型服务，重启后可恢复运行中的任务。
-旧记录如果没有原邮件，需先按申请编号补充材料，再生成可审查的新版。
+先停旧进程和自动拉起，按 [交接清单](prd/procurement-v2-intake.md) 核对在途任务。旧命令已停用，禁止批量重排。旧安装仍可能写库。
+在源码目录使用 Node 和独立 PostgreSQL procurement_test 测试库，配置仅指向虚构数据。单次离线审查命令为
+`python -m email_agent.purchase.worker --env-file .env --offline --once`。
+该命令会写测试库并推进等待，不会启动收信或 Web。文中的 SQLite 示例属于历史流程。
 
 ## 等待与催办
 
@@ -71,10 +82,6 @@ PROCUREMENT_WAIT_SECONDS 默认 172800（48 小时），演示设为 60。补件
 如果负责人已经先领取了发送任务，随后才接收到员工回复，保留该次可能在途的发送记录，同时结束原等待。
 这两种顺序以数据库事务提交和发送领取为界；系统不能撤回已经交给邮件服务器的邮件。
 审批完成后，本申请的未发草稿取消，历史补件、截止时间和等待结束标记继续保留。
-
-运行虚构自然语言样例的真实模型验收可使用
-`python scripts/verify_procurement_model.py --env-file .env --glm-compat --output data/procurement-acceptance/model-natural-language.json`。
-该脚本不发送邮件，脱敏结果只记录模型名、审查状态、金额及引用编号。
 
 ## 通知恢复
 
@@ -98,18 +105,14 @@ PROCUREMENT_WAIT_SECONDS 默认 172800（48 小时），演示设为 60。补件
 python -m venv .venv-package
 .\.venv-package\Scripts\python -m pip install 'dist/mini_hermes-0.1.0-py3-none-any.whl[dev]'
 .\.venv-package\Scripts\python -m pip check
-.\.venv-package\Scripts\procurement-inbox --roster C:\demo\roster.json --env-file C:\demo\procurement.env
-# 在其他终端以同一配置分别启动：
-.\.venv-package\Scripts\procurement-review --env-file C:\demo\procurement.env --glm-compat
-.\.venv-package\Scripts\procurement-web --roster C:\demo\roster.json --env-file C:\demo\procurement.env
+.\.venv-package\Scripts\procurement-review-v2 --help
 ```
 
-使用`--glm-compat`时必须在本地配置GLM_API_KEY、GLM_BASE_URL、GLM_MODEL；其他提供商按“模型审查”节配置并省略该参数。
 验证包导入时从源码目录外运行，打印模块`__file__`应位于新环境site-packages。
-生产三个入口与规则/本地收件箱演示入口分开，后者不会连接真实邮箱。
+这里只检查命令注册，未验证安装包内的执行器及其依赖。
 
 重启时先停止本次运行的三个服务，保留DATA_DIR，重新执行相同命令；Web重启后重新登录。
-库初始化会幂等补齐旧表结构，模型工作进程会重新排队running任务；failed任务须先解决错误再显式`--retry-failed`。
+V2 启动前先停止旧程序及自动拉起，确认旧写入者已经退出。按任务 ID 核对申请版本、状态和执行记录。旧 running 或标记不完整会阻止领取，先由原环境排空或人工核实，禁止批量重置。V2 在途任务使用原模型、原执行目录和原配置恢复。failed 逐笔查明原因并人工确认后处理，旧重试命令已退出。
 不要删除数据库、游标或运行目录。核对原申请编号、材料版本、决定、通知尝试、补件sent_at/due_at均保留；
 未知发送结果按“通知恢复”节先核实，不直接重复批准或发送。
 

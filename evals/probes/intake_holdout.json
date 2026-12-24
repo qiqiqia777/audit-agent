@@ -1,0 +1,12 @@
+[
+  ["动画组刚来了两位同事，麻烦添两个 Miro 账号，按半年订，每人每月八十元。","create_request",{"item":"Miro","seats":2,"months":6,"amount":"80","price_basis":"per_seat","billing_period":"monthly"}],
+  ["想给前台配三台打印机，单价一千二百元，用于打印访客证。","create_request",{"item":"打印机","quantity":3,"amount":"1200","price_basis":"unit"}],
+  ["先搁置一下，供应商刚说之前的数字有问题。","needs_clarification",{}],
+  ["这笔走到哪一步了？","query_status",{}],
+  ["周五我再把正式单子发过来。","promise_supplement",{}],
+  ["把名额调整为七个，其他照旧。","update_materials",{"seats":7}],
+  ["我刚核实了，所有人加起来这么多。","answer_question",{"price_basis":"all_seats"}],
+  ["算了，这单帮忙撤掉吧。","request_withdrawal",{}],
+  ["好的，知悉。","acknowledge",{}],
+  ["部门聚餐时间改到了明晚六点。","irrelevant",{}]
+]

@@ -1,0 +1,3 @@
+# Frozen trial inputs are verified byte-for-byte, including on Windows.
+intake_holdout.json text eol=lf
+intake_followup.json text eol=lf

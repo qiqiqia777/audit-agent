@@ -1,5 +1,7 @@
 # 采购模型审查阶段验证
 
+> 历史记录。V1 模型、软件和表达验收脚本均已停用，原样本保存在本目录 legacy-*-v1.md。当前入口见 [本地演示](procurement-local-demo.md)。
+
 2026-11-15，Windows、Python 3.12。
 
 采购入口现已调用 MiniHermes 的 run_loop 和采购专用 ToolRegistry。工具仅返回后端绑定的当前申请、

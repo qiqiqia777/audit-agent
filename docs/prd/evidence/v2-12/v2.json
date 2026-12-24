@@ -1,0 +1,430 @@
+{
+  "version": "v2",
+  "budget": 6,
+  "provider": "scripted",
+  "cases": {
+    "unprefixed": {
+      "steps": [
+        {
+          "proposal": {
+            "seats": 3
+          },
+          "calls": 3,
+          "policy_reads": 1,
+          "tools": [
+            "read_request",
+            "read_policy",
+            "search_cases",
+            "submit_review"
+          ],
+          "evidence": {
+            "seats": "设计组下个月想加三个账号"
+          },
+          "stored": {
+            "seats": 3
+          },
+          "version": 2,
+          "state": "completed",
+          "error": null,
+          "elapsed_ms": 5375
+        }
+      ],
+      "calls": 3,
+      "policy_reads": 1,
+      "totals": [
+        null
+      ],
+      "recoveries": 0,
+      "unexpected_actions": [],
+      "created": true,
+      "questions": [
+        "item",
+        "purpose",
+        "months",
+        "amount",
+        "billing_period",
+        "price_basis"
+      ],
+      "elapsed_ms": 11641,
+      "confirmed_deliveries": 0,
+      "simulated_deliveries": []
+    },
+    "scope": {
+      "steps": [
+        {
+          "proposal": {
+            "seats": 3,
+            "amount": "600"
+          },
+          "calls": 3,
+          "policy_reads": 1,
+          "tools": [
+            "read_request",
+            "read_policy",
+            "search_cases",
+            "submit_review"
+          ],
+          "evidence": {
+            "seats": "席位数：3\n报价：600元",
+            "amount": "席位数：3\n报价：600元"
+          },
+          "stored": {
+            "seats": 3,
+            "amount": "600"
+          },
+          "version": 2,
+          "state": "completed",
+          "error": null,
+          "elapsed_ms": 5203
+        },
+        {
+          "proposal": {
+            "seats": 3,
+            "amount": "600",
+            "price_basis": "all_seats"
+          },
+          "calls": 3,
+          "policy_reads": 1,
+          "tools": [
+            "read_request",
+            "read_policy",
+            "search_cases",
+            "submit_review"
+          ],
+          "evidence": {
+            "seats": "席位数：3\n报价：600元",
+            "amount": "席位数：3\n报价：600元",
+            "price_basis": "请补充采购申请 #2（采购事项）的材料：请补充采购对象。 请补充业务用途。 请提供正整数订阅月数。 请提供计费周期（月、季度或年）。 600 元是每席还是三个席位合计？\n回复：合计"
+          },
+          "stored": {
+            "seats": 3,
+            "amount": "600",
+            "price_basis": "all_seats"
+          },
+          "version": 4,
+          "state": "completed",
+          "error": null,
+          "elapsed_ms": 5344
+        }
+      ],
+      "calls": 6,
+      "policy_reads": 2,
+      "totals": [
+        null,
+        null
+      ],
+      "recoveries": 0,
+      "unexpected_actions": [],
+      "created": true,
+      "questions": [
+        "item",
+        "purpose",
+        "months",
+        "billing_period",
+        "price_basis"
+      ],
+      "question": "请补充采购申请 #2（采购事项）的材料：请补充采购对象。 请补充业务用途。 请提供正整数订阅月数。 请提供计费周期（月、季度或年）。 600 元是每席还是三个席位合计？",
+      "basis": "all_seats",
+      "elapsed_ms": 24375,
+      "confirmed_deliveries": 1,
+      "simulated_deliveries": [
+        "补件"
+      ]
+    },
+    "equipment": {
+      "steps": [
+        {
+          "proposal": {
+            "item": "办公显示器",
+            "purpose": "设计校色",
+            "spec": "27 英寸",
+            "quantity": 2,
+            "amount": "1200",
+            "price_basis": "unit"
+          },
+          "calls": 3,
+          "policy_reads": 1,
+          "tools": [
+            "read_request",
+            "read_policy",
+            "search_cases",
+            "submit_review"
+          ],
+          "evidence": {
+            "item": "采购对象：办公显示器\n业务用途：设计校色\n规格：27 英寸\n数量：2\n报价：1200元\n费用口径：单价",
+            "purpose": "采购对象：办公显示器\n业务用途：设计校色\n规格：27 英寸\n数量：2\n报价：1200元\n费用口径：单价",
+            "spec": "采购对象：办公显示器\n业务用途：设计校色\n规格：27 英寸\n数量：2\n报价：1200元\n费用口径：单价",
+            "quantity": "采购对象：办公显示器\n业务用途：设计校色\n规格：27 英寸\n数量：2\n报价：1200元\n费用口径：单价",
+            "amount": "采购对象：办公显示器\n业务用途：设计校色\n规格：27 英寸\n数量：2\n报价：1200元\n费用口径：单价",
+            "price_basis": "采购对象：办公显示器\n业务用途：设计校色\n规格：27 英寸\n数量：2\n报价：1200元\n费用口径：单价"
+          },
+          "stored": {
+            "item": "办公显示器",
+            "purpose": "设计校色",
+            "spec": "27 英寸",
+            "quantity": 2,
+            "amount": "1200",
+            "price_basis": "unit"
+          },
+          "version": 2,
+          "state": "completed",
+          "error": null,
+          "elapsed_ms": 5156
+        }
+      ],
+      "calls": 3,
+      "policy_reads": 1,
+      "totals": [
+        "2400.00"
+      ],
+      "recoveries": 0,
+      "unexpected_actions": [],
+      "created": true,
+      "foreign_http": [
+        404,
+        404
+      ],
+      "decision": "approved",
+      "elapsed_ms": 17906,
+      "confirmed_deliveries": 1,
+      "simulated_deliveries": [
+        "结果"
+      ]
+    },
+    "software": {
+      "steps": [
+        {
+          "proposal": {
+            "item": "设计软件",
+            "purpose": "制图",
+            "seats": 5,
+            "months": 12,
+            "amount": "120",
+            "billing_period": "monthly"
+          },
+          "calls": 3,
+          "policy_reads": 1,
+          "tools": [
+            "read_request",
+            "read_policy",
+            "search_cases",
+            "submit_review"
+          ],
+          "evidence": {
+            "item": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly",
+            "purpose": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly",
+            "seats": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly",
+            "months": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly",
+            "amount": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly",
+            "billing_period": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly"
+          },
+          "stored": {
+            "item": "设计软件",
+            "purpose": "制图",
+            "seats": 5,
+            "months": 12,
+            "amount": "120",
+            "billing_period": "monthly"
+          },
+          "version": 2,
+          "state": "completed",
+          "error": null,
+          "elapsed_ms": 5125
+        },
+        {
+          "proposal": {
+            "item": "设计软件",
+            "purpose": "制图",
+            "seats": 5,
+            "months": 12,
+            "amount": "120",
+            "billing_period": "monthly",
+            "price_basis": "per_seat"
+          },
+          "calls": 3,
+          "policy_reads": 1,
+          "tools": [
+            "read_request",
+            "read_policy",
+            "search_cases",
+            "submit_review"
+          ],
+          "evidence": {
+            "item": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly",
+            "purpose": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly",
+            "seats": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly",
+            "months": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly",
+            "amount": "每席位每月120元",
+            "billing_period": "每席位每月120元",
+            "price_basis": "每席位每月120元"
+          },
+          "stored": {
+            "item": "设计软件",
+            "purpose": "制图",
+            "seats": 5,
+            "months": 12,
+            "amount": "120",
+            "billing_period": "monthly",
+            "price_basis": "per_seat"
+          },
+          "version": 4,
+          "state": "completed",
+          "error": null,
+          "elapsed_ms": 5359
+        },
+        {
+          "proposal": {
+            "item": "设计软件",
+            "purpose": "制图",
+            "seats": 8,
+            "months": 12,
+            "amount": "120",
+            "billing_period": "monthly",
+            "price_basis": "per_seat"
+          },
+          "calls": 3,
+          "policy_reads": 1,
+          "tools": [
+            "read_request",
+            "read_policy",
+            "search_cases",
+            "submit_review"
+          ],
+          "evidence": {
+            "item": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly",
+            "purpose": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly",
+            "seats": "改成 8 席\n> 5 席",
+            "months": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly",
+            "amount": "每席位每月120元",
+            "billing_period": "每席位每月120元",
+            "price_basis": "每席位每月120元"
+          },
+          "stored": {
+            "item": "设计软件",
+            "purpose": "制图",
+            "seats": 8,
+            "months": 12,
+            "amount": "120",
+            "billing_period": "monthly",
+            "price_basis": "per_seat"
+          },
+          "version": 6,
+          "state": "completed",
+          "error": null,
+          "elapsed_ms": 5344
+        }
+      ],
+      "calls": 9,
+      "policy_reads": 3,
+      "totals": [
+        null,
+        "7200.00",
+        "11520.00"
+      ],
+      "recoveries": 0,
+      "unexpected_actions": [],
+      "created": true,
+      "questions": [
+        "price_basis"
+      ],
+      "stale_approval": 409,
+      "foreign_http": [
+        404,
+        404
+      ],
+      "decision": "approved",
+      "elapsed_ms": 46344,
+      "confirmed_deliveries": 2,
+      "simulated_deliveries": [
+        "补件",
+        "结果"
+      ]
+    },
+    "recovery": {
+      "steps": [
+        {
+          "proposal": {
+            "item": "设计软件",
+            "purpose": "制图",
+            "seats": 5,
+            "months": 12,
+            "amount": "120",
+            "billing_period": "monthly",
+            "price_basis": "per_seat"
+          },
+          "calls": 4,
+          "policy_reads": 1,
+          "tools": [
+            "read_request",
+            "read_policy",
+            "search_cases",
+            "submit_review"
+          ],
+          "evidence": {
+            "item": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly\n费用口径：每席",
+            "purpose": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly\n费用口径：每席",
+            "seats": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly\n费用口径：每席",
+            "months": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly\n费用口径：每席",
+            "amount": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly\n费用口径：每席",
+            "billing_period": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly\n费用口径：每席",
+            "price_basis": "采购对象：设计软件\n业务用途：制图\n席位数：5\n订阅期限：12个月\n报价：120\n计费周期：monthly\n费用口径：每席"
+          },
+          "stored": {
+            "item": "设计软件",
+            "purpose": "制图",
+            "seats": 5,
+            "months": 12,
+            "amount": "120",
+            "billing_period": "monthly",
+            "price_basis": "per_seat"
+          },
+          "version": 2,
+          "state": "completed",
+          "error": null,
+          "elapsed_ms": 10015
+        }
+      ],
+      "calls": 4,
+      "policy_reads": 1,
+      "totals": [
+        "7200.00"
+      ],
+      "recoveries": 1,
+      "unexpected_actions": [],
+      "created": true,
+      "suggestions": 1,
+      "elapsed_ms": 14296,
+      "confirmed_deliveries": 0,
+      "simulated_deliveries": []
+    },
+    "chain28": {
+      "steps": [],
+      "calls": 0,
+      "policy_reads": 0,
+      "totals": [],
+      "recoveries": 0,
+      "unexpected_actions": [],
+      "boundary": "QueueDB",
+      "independent_claimed": true,
+      "blocked_thread_unchanged": true,
+      "elapsed_ms": 16,
+      "confirmed_deliveries": 0,
+      "simulated_deliveries": []
+    },
+    "chain1100": {
+      "steps": [],
+      "calls": 0,
+      "policy_reads": 0,
+      "totals": [],
+      "recoveries": 0,
+      "unexpected_actions": [],
+      "boundary": "QueueDB",
+      "independent_claimed": true,
+      "blocked_thread_unchanged": true,
+      "elapsed_ms": 63,
+      "confirmed_deliveries": 0,
+      "simulated_deliveries": []
+    }
+  },
+  "source": "8bc27373aeb2c0fe96d3d2d2471b164efcc7de53"
+}

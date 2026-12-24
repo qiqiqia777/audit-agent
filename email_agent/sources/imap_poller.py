@@ -18,6 +18,7 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from email.parser import BytesHeaderParser
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,28 @@ from email_agent.events import Event, EventType
 from email_agent.sources.base import ThreadedEventSource
 
 logger = logging.getLogger(__name__)
+
+
+def _dsn_original_ids(report):
+    """Only inspect returned headers in a delivery report, never quoted body text."""
+    if report is None or report.get_content_type() != "multipart/report" or not report.is_multipart():
+        return []
+    parts = report.get_payload()
+    if len(parts) < 3 or parts[1].get_content_type() not in {
+        "message/delivery-status", "message/global-delivery-status"
+    }:
+        return []
+    ids = []
+    for part in parts[2:]:
+        if part.get_content_type() == "message/rfc822" and part.is_multipart():
+            originals = part.get_payload()
+        elif part.get_content_type() == "text/rfc822-headers":
+            originals = [BytesHeaderParser().parsebytes(part.get_payload(decode=True) or b"")]
+        else:
+            continue
+        for original in originals:
+            ids.extend(str(value).strip() for value in original.get_all("Message-ID", []))
+    return ids
 
 SEEN_IDS_CAP = 5000
 MAX_BACKOFF = 10
@@ -312,6 +335,7 @@ class ImapPoller(ThreadedEventSource):
         to = ", ".join(to) if isinstance(to, (list, tuple)) else str(to or "")
         date = _as_naive(getattr(m, "date", None))
         headers = getattr(m, "headers", {}) or {}
+        original_ids = _dsn_original_ids(getattr(m, "obj", None))
         def header(name):
             values = headers.get(name) or ()
             return (values if isinstance(values, str) else " ".join(map(str, values))).strip()
@@ -321,7 +345,12 @@ class ImapPoller(ThreadedEventSource):
                 content=subject,
                 metadata={
                     "message_id": mid,
+                    **({"dsn_original_ids": original_ids} if original_ids else {}),
                     "in_reply_to": header("in-reply-to"),
+                    **({"auto_submitted": value} if (value := header("auto-submitted")) else {}),
+                    **({"content_type": mime} if (mime := header("content-type")).lower().startswith(
+                        ("multipart/report", "message/delivery-status", "message/global-delivery-status")
+                    ) else {}),
                     "references": header("references"),
                     "audit_message_id": header("x-audit-message-id"),
                     "uid": str(getattr(m, "uid", "")),
